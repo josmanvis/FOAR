@@ -401,8 +401,11 @@ Text(title).style({
 | `@use Name;` | include another named style |
 | `theme { --x: v; @dark { --x: w; } }` | global custom properties |
 | `@hover`, `@focus`, `@focus-visible`, `@focus-within`, `@active`, `@disabled`, `@first-child`, `@last-child`, `@nth-child(2n)`, … | pseudo-classes |
+| `@before`, `@after`, `@placeholder`, `@backdrop`, `@selection`, `@marker` | pseudo-elements (`::before`, `::backdrop`, …) |
 | `@state Editing { … }` | while the view is in that state |
 | `@media (…) { … }`, `@dark { … }`, `@light { … }`, `@reduced-motion { … }` | media queries (they nest) |
+| `animate From -> To { enter: fade-up; exit: fade; duration: 180ms; easing: spring; }` | compile-time checked state-edge WAAPI motion (`*` wildcards, `crossfade;`, auto `prefers-reduced-motion`) |
+| `enter: "fade-up"`, `exit: "fade"` | element mount/unmount motion presets (`fade`, `fade-up`, `fade-down`, `scale`, `slide-left`, `slide-right`) |
 | `@drop-over { … }`, `@drag-source { … }` | drag-and-drop states |
 | `layout: horizontal \| vertical`, `align: center` | flexbox shorthands |
 | `prop: {expr}` / `prop: cond ? a : b` | a value computed at runtime |
@@ -452,9 +455,14 @@ some is checked by the compiler, and the rest is a few built-ins.
 
 - Clickable `Row`, `Column` and `Text` get `role="button"`, `tabindex="0"` and
   Enter/Space activation (2.1.1).
+- WAI-ARIA 1.2 composite keyboard navigation works out of the box: arrow keys,
+  `Home`, and `End` move focus inside `tablist`, `radiogroup`, `menu`/`menubar`,
+  and `listbox` containers automatically.
+- `Heading(1..6, "Title")` renders native `<h1>`–`<h6>` (validated `1..6` at compile time).
+- `focus("#target")` moves keyboard focus programmatically from any effect (adding `tabindex="-1"` on landmarks when needed).
 - A visible keyboard focus ring in the system highlight colour, which follows
   Windows High Contrast (2.4.7). Any style of yours overrides it.
-- With "reduce motion" set in the OS, animations and transitions inside FOAR apps
+- With "reduce motion" set in the OS, animations, transitions, and WAAPI `animate`/`enter`/`exit` motion inside FOAR apps
   stop (2.3.3); pass `{ reducedMotion: false }` to `createFoarRuntime` to opt out.
 - `Spinner` is a status message (4.1.3); `Link` sets `aria-current="page"`; the
   root gets `lang` and `dir` from the current locale (3.1.1).

@@ -111,7 +111,7 @@ fn json(s: &str) -> String { serde_json::to_string(s).unwrap() }
 fn lookup_decl(name: &str, local: &str, vars: &str, globals: &str) -> String {
     let q = json(name);
     format!(
-        "const {name} = ({local} != null && {q} in Object({local})) ? {local}.{name} : (({vars} != null && {q} in Object({vars})) ? {vars}.{name} : {globals}.{name});",
+        "const {name} = ({local} != null && {q} in {local}) ? {local}.{name} : (({vars} != null && {q} in {vars}) ? {vars}.{name} : {globals}.{name});",
     )
 }
 

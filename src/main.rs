@@ -184,10 +184,12 @@ fn main() {
                             exit(1)
                         });
                         eprintln!("✓ wrote {}", path);
-                        // the module imports ./foar-runtime.js: put the built-in one beside it
+                        // the module imports ./foar-runtime.js: put (or refresh) the built-in one beside it
                         if format == "js" && runtime == "./foar-runtime.js" {
                             let beside = std::path::Path::new(&path).with_file_name("foar-runtime.js");
-                            if !beside.exists() && std::fs::write(&beside, dev::RUNTIME).is_ok() {
+                            let managed = !beside.exists()
+                                || std::fs::read_to_string(&beside).is_ok_and(|s| s.starts_with("/*! FOAR runtime "));
+                            if managed && std::fs::write(&beside, dev::RUNTIME).is_ok() {
                                 eprintln!("✓ wrote {}", beside.display());
                             }
                         }

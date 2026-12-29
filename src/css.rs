@@ -124,10 +124,11 @@ fn emit(
     for (kind, sub) in &block.nested {
         match kind {
             NestedKind::Pseudo(p) => {
-                // Runtime states that are classes rather than real pseudo-classes.
+                // Runtime states that are classes, plus standard CSS pseudo-elements.
                 let suffix = match p.as_str() {
                     "drop-over" => ".f4-drop-over".to_string(),
                     "drag-source" => ".f4-drag-source".to_string(),
+                    "before" | "after" | "placeholder" | "backdrop" | "selection" | "marker" | "first-line" | "first-letter" => format!("::{}", p),
                     _ => format!(":{}", p),
                 };
                 emit(sub, &format!("{}{}", sel, suffix), media, true, ctx, h, dynamic)?

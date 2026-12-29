@@ -16,6 +16,7 @@ export const KEYWORDS = {
   on_error: 'Runs when an async transition rejects (`on_error(err: String) { … }`).',
   on_unmount: 'Runs when leaving a state or when the view instance is disposed.',
   on_key: 'State-scoped keyboard shortcut (`on_key("Escape") { … }`, `on_key("Mod+K") { … }`).',
+  animate: 'State-edge transition motion (`animate Closed -> Open { enter: fade-up; duration: 180ms; }`, supports `*` wildcards and `crossfade;`).',
   context: 'Declares a shared reactive singleton store (`context Auth { store ...; let ...; effect ... }`).',
   use: 'Subscribes a view to one or more shared reactive contexts (`use Auth;`).',
   fn: 'Declares a typed pure FOAR function (`fn format_usd(cents: i32) -> String { … }`) or used with `extern fn`.',
@@ -59,8 +60,11 @@ export const TYPES = {
   CatchError: 'Error info `{ message, view }` passed to `Catch { … } Fallback { err => … }`.',
 };
 
-const COMMON = ['label', 'title', 'role', 'aria', 'data', 'tab_index', 'drag', 'drag_text', 'autofocus', 'slot', 'disabled', 'class', 'id'];
+const COMMON = ['label', 'title', 'role', 'aria', 'data', 'tab_index', 'drag', 'drag_text', 'autofocus', 'slot', 'disabled', 'class', 'id', 'enter', 'exit'];
 const ARG_DOCS = {
+  enter: 'Entrance motion preset (`"fade"`, `"fade-up"`, `"fade-down"`, `"scale"`, `"slide-left"`, `"slide-right"`) or `{ preset, duration, easing }`. Honors `prefers-reduced-motion`.',
+  exit: 'Exit motion preset (`"fade"`, `"fade-up"`, `"fade-down"`, `"scale"`, `"slide-left"`, `"slide-right"`) played when unmounting. Honors `prefers-reduced-motion`.',
+  level: 'Heading level `1`–`6` (`<h1>`–`<h6>`) for `Heading`.',
   slot: 'Assigns this child to a named `Slot(name: "...")` outlet in a parent view.',
   disabled: 'Disables interactive controls when truthy (and sets `aria-disabled`).',
   class: 'Adds reactive extra CSS class names to the element.',
@@ -104,6 +108,7 @@ export const argDoc = (name) => ARG_DOCS[name] ?? '';
 /** Built-in elements: signature, doc, positional args, named args, events. */
 export const ELEMENTS = {
   Text: { sig: 'Text(text)', doc: 'A run of text. `{expr}` interpolates.', named: [...COMMON], events: ['on_click', 'on_double_click', 'on_context_menu', 'on_drop', 'on_drag_start', 'on_drag_end'], snippet: 'Text("${1:text}")' },
+  Heading: { sig: 'Heading(level: 1..6, text)', doc: 'A semantic heading (`<h1>`–`<h6>`, WCAG 1.3.1). Default level is 2.', named: ['level', ...COMMON], events: ['on_click'], snippet: 'Heading(${1:2}, "${2:Title}")' },
   Button: { sig: 'Button(text)', doc: 'A button. Icon buttons: `Button("⋯", title: "More")`.', named: [...COMMON], events: ['on_click', 'on_double_click', 'on_context_menu', 'on_drop', 'on_blur'], snippet: 'Button("${1:Label}") -> on_click(${2:Effect})' },
   Input: { sig: 'Input(value: String, placeholder: String, secure: bool)', doc: 'A one-line text field.', named: ['value', 'placeholder', 'secure', ...COMMON], events: ['on_input', 'on_enter', 'on_blur', 'on_change'], snippet: 'Input(value: ${1:text}, placeholder: "${2}") -> on_input(${3:Effect})' },
   TextArea: { sig: 'TextArea(value: String, placeholder: String)', doc: 'A multi-line text field.', named: ['value', 'placeholder', ...COMMON], events: ['on_input', 'on_blur', 'on_change'], snippet: 'TextArea(value: ${1:text}) -> on_input(${2:Effect})' },
@@ -198,6 +203,11 @@ export const STYLE_AT = {
   '@reduced-motion': 'When the user asks for less motion.',
   '@drop-over': 'While something is dragged over this drop target.',
   '@drag-source': 'On the element being dragged.',
+  '@backdrop': 'Backdrop of a modal `Dialog` (`::backdrop`).',
+  '@placeholder': 'Placeholder text inside `Input`/`TextArea` (`::placeholder`).',
+  '@before': 'Pseudo-element `::before`.',
+  '@after': 'Pseudo-element `::after`.',
+  '@selection': 'Selected text highlight (`::selection`).',
   '@use': 'Also apply a named style: `@use Card;`.',
 };
 export const STYLE_AT_SNIPPETS = {

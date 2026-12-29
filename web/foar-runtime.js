@@ -163,11 +163,17 @@ function foarEvent(e, el) {
 }
 const touchOf = (t) => ({ id: t.identifier, client_x: t.clientX, client_y: t.clientY, page_x: t.pageX, page_y: t.pageY });
 const EMPTY = Object.freeze({});
+const EMPTY_LOCALS = Object.freeze(Object.create(null));
 const UNSET = Symbol('unset');
 
 const BASE_CSS = [
-  '.f4-row{display:flex;flex-direction:row;gap:10px;align-items:center}',
-  '.f4-column{display:flex;flex-direction:column;gap:10px;align-items:stretch}',
+  ':where(.f4-row){display:flex;flex-direction:row;gap:10px;align-items:center}',
+  ':where(.f4-column){display:flex;flex-direction:column;gap:10px;align-items:stretch}',
+  ':where(.f4-list:not([role]):not([aria-label])){display:contents}',
+  ':where(.f4-heading){margin:0;font-weight:650;line-height:1.25}',
+  ':where(.f4-button){cursor:pointer;transition:background-color 140ms ease-out,border-color 140ms ease-out,color 140ms ease-out,transform 100ms ease-out}',
+  ':where(.f4-button:active:not(:disabled)){transform:scale(.98)}',
+  ':where(.f4-button:disabled){opacity:.48;cursor:not-allowed}',
   '.f4-text[data-clickable],.f4-text.f4-clickable{cursor:pointer}',
   // WCAG 2.4.7: a visible keyboard focus ring (zero specificity: any app style wins);
   // Highlight follows the system colours, including Windows High Contrast
@@ -175,7 +181,13 @@ const BASE_CSS = [
   // text for screen readers only (live regions, hidden labels)
   '.f4-sr-only{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}',
   ':where(.f4-dialog){border:0;border-radius:12px;padding:20px;max-width:min(560px,calc(100vw - 32px))}',
+  ':where(.f4-dialog[open]){animation:f4-dialog-in 160ms cubic-bezier(.16,1,.3,1)}',
   ':where(.f4-dialog)::backdrop{background:rgba(0,0,0,.4)}',
+  ':where(.f4-dialog[open])::backdrop{animation:f4-fade-in 140ms ease-out}',
+  ':where(.f4-spinner-ring){width:16px;height:16px;border-radius:999px;border:2px solid currentColor;border-top-color:transparent;animation:f4-spin .75s linear infinite}',
+  '@keyframes f4-dialog-in{from{opacity:0;transform:scale(.97) translateY(4px)}to{opacity:1;transform:none}}',
+  '@keyframes f4-fade-in{from{opacity:0}to{opacity:1}}',
+  '@keyframes f4-spin{to{transform:rotate(360deg)}}',
 ].join('\n');
 // WCAG 2.3.3: people who ask their OS for less motion get (almost) none.
 // createFoarRuntime(..., { reducedMotion: false }) leaves animations alone.
@@ -298,33 +310,39 @@ function needsUpdate(deps, changes) {
   return false;
 }
 
-// Compiles `expr` into fn($v, $l) where $v holds view vars (props + stores)
-// and $l holds lexical locals (List bindings). Locals shadow vars.
-export function compileExpr(expr, varNames = [], localNames = [], precompiled = null, globals = null) {
+// Compiles `expr` into fn($v, $l) where $v holds view vars (props + stores + lets),
+// $l holds lexical locals (List / Match / Route / Catch bindings), and `globals`
+// holds runtime externs/contexts. Precedence: lexical local > view var > global.
+export function compileExpr(expr, varNames = [], localNames = [], precompiled = null, globals = null, globalNames = EMPTY_ARRAY) {
   if (typeof precompiled === 'function') {
-    return ($v, $l) => precompiled($v, $l, globals || EMPTY);
+    const g = globals || EMPTY;
+    return ($v, $l) => precompiled($v, $l, g);
   }
-  const key = `${varNames.join(',')}|${localNames.join(',')}|${expr}`;
-  let fn = exprCache.get(key);
-  if (fn) return fn;
-  // Destructure only names the expression mentions: keeps evaluation cheap
-  // even with many stores/externs in scope.
-  const words = new Set(expr.match(/[A-Za-z_$][\w$]*/g) || []);
-  const locals = localNames.filter((n) => words.has(n));
-  const vars = varNames.filter((n) => !localNames.includes(n) && words.has(n));
-  const dv = vars.length ? `const {${vars.join(',')}} = $v;` : '';
-  const dl = locals.length ? `const {${locals.join(',')}} = $l;` : '';
-  try {
-    fn = new Function('$v', '$l', `"use strict";${dv}${dl}return (${expr});`);
-  } catch (err) {
-    if (!compileErrors.has(expr)) {
-      compileErrors.add(expr);
-      console.error(`FOAR: cannot compile expression \`${expr}\`: ${err.message}`);
+  const key = `${varNames.join(',')}|${localNames.join(',')}|${globalNames.join(',')}|${expr}`;
+  let raw = exprCache.get(key);
+  if (!raw) {
+    // Destructure only names the expression mentions: keeps evaluation cheap
+    // even with many stores/externs in scope.
+    const words = new Set(expr.match(/[A-Za-z_$][\w$]*/g) || []);
+    const locals = localNames.filter((n) => words.has(n));
+    const vars = varNames.filter((n) => !localNames.includes(n) && words.has(n));
+    const globs = globalNames.filter((n) => !localNames.includes(n) && !varNames.includes(n) && words.has(n));
+    const dg = globs.length ? `const {${globs.join(',')}} = $g;` : '';
+    const dv = vars.length ? `const {${vars.join(',')}} = $v;` : '';
+    const dl = locals.length ? `const {${locals.join(',')}} = $l;` : '';
+    try {
+      raw = new Function('$v', '$l', '$g', `"use strict";${dg}${dv}${dl}return (${expr});`);
+    } catch (err) {
+      if (!compileErrors.has(expr)) {
+        compileErrors.add(expr);
+        console.error(`FOAR: cannot compile expression \`${expr}\`: ${err.message}`);
+      }
+      raw = () => undefined;
     }
-    fn = () => undefined;
+    exprCache.set(key, raw);
   }
-  exprCache.set(key, fn);
-  return fn;
+  if (!globals) return raw;
+  return ($v, $l) => raw($v, $l, globals);
 }
 
 const HELPERS = ['__transition', '__emit', '__asyncTransition'];
@@ -620,6 +638,90 @@ function buildFunctions(ast, env) {
     };
   }
   return out;
+}
+
+function isEditableTarget(el) {
+  if (!el || el.nodeType !== 1) return false;
+  const tag = el.tagName;
+  return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+}
+
+function comboAllowsInInput(combo) {
+  const s = String(combo || '').toLowerCase();
+  return (
+    s.includes('mod+') || s.includes('ctrl+') || s.includes('control+') ||
+    s.includes('meta+') || s.includes('cmd+') || s.includes('alt+') || s.includes('option+') ||
+    s === 'escape' || s === 'esc'
+  );
+}
+
+const MOTION_PRESETS = Object.freeze({
+  fade: [{ opacity: 0 }, { opacity: 1 }],
+  'fade-up': [{ opacity: 0, transform: 'translateY(6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+  'fade-down': [{ opacity: 0, transform: 'translateY(-6px)' }, { opacity: 1, transform: 'translateY(0)' }],
+  scale: [{ opacity: 0, transform: 'scale(0.96)' }, { opacity: 1, transform: 'scale(1)' }],
+  'slide-left': [{ opacity: 0, transform: 'translateX(12px)' }, { opacity: 1, transform: 'translateX(0)' }],
+  'slide-right': [{ opacity: 0, transform: 'translateX(-12px)' }, { opacity: 1, transform: 'translateX(0)' }],
+});
+
+const EASING_ALIASES = Object.freeze({
+  spring: 'cubic-bezier(0.22, 1, 0.36, 1)',
+  snappy: 'cubic-bezier(0.16, 1, 0.3, 1)',
+});
+
+const COMPOSITE_ROLES = Object.freeze({
+  tab: { container: '[role="tablist"]', item: '[role="tab"]', axis: 'x' },
+  radio: { container: '[role="radiogroup"]', item: '[role="radio"]', axis: 'both' },
+  menuitem: { container: '[role="menu"],[role="menubar"]', item: '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]', axis: 'y' },
+  menuitemcheckbox: { container: '[role="menu"],[role="menubar"]', item: '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]', axis: 'y' },
+  menuitemradio: { container: '[role="menu"],[role="menubar"]', item: '[role="menuitem"],[role="menuitemcheckbox"],[role="menuitemradio"]', axis: 'y' },
+  option: { container: '[role="listbox"]', item: '[role="option"]', axis: 'y' },
+});
+
+function handleAriaArrows(e) {
+  const k = e.key;
+  if (k !== 'ArrowRight' && k !== 'ArrowLeft' && k !== 'ArrowDown' && k !== 'ArrowUp' && k !== 'Home' && k !== 'End') return;
+  const target = e.target;
+  if (!target || typeof target.getAttribute !== 'function') return;
+  const role = target.getAttribute('role');
+  const spec = role && COMPOSITE_ROLES[role];
+  if (!spec) return;
+  const group = target.closest(spec.container);
+  if (!group) return;
+  const orient = group.getAttribute('aria-orientation');
+  const isMenubar = group.getAttribute('role') === 'menubar';
+  const axis = orient === 'vertical' ? 'y' : orient === 'horizontal' ? 'x' : isMenubar ? 'x' : spec.axis;
+  let dir = 0;
+  if (k === 'Home') dir = -2;
+  else if (k === 'End') dir = 2;
+  else if (axis === 'x' && (k === 'ArrowRight' || k === 'ArrowLeft')) dir = k === 'ArrowRight' ? 1 : -1;
+  else if (axis === 'y' && (k === 'ArrowDown' || k === 'ArrowUp')) dir = k === 'ArrowDown' ? 1 : -1;
+  else if (axis === 'both') dir = (k === 'ArrowRight' || k === 'ArrowDown') ? 1 : -1;
+  else return;
+  const items = [...group.querySelectorAll(spec.item)].filter(
+    (el) => !el.disabled && el.getAttribute('aria-disabled') !== 'true' && !el.hidden,
+  );
+  const idx = items.indexOf(target);
+  if (idx < 0 || items.length < 2) return;
+  const nextIdx = dir === -2 ? 0 : dir === 2 ? items.length - 1 : (idx + dir + items.length) % items.length;
+  const next = items[nextIdx];
+  if (!next) return;
+  e.preventDefault();
+  if (next.tabIndex < 0 && !next.hasAttribute('tabindex')) next.tabIndex = 0;
+  next.focus();
+  next.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+}
+
+function clampHeadingLevel(v) {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.min(6, Math.max(1, Math.round(n))) : 2;
+}
+
+function headingMeta(node) {
+  const na = node.namedArgs || EMPTY;
+  if (na.level !== undefined) return { levelExpr: na.level, textExpr: node.args[0] };
+  if (node.args.length >= 2) return { levelExpr: node.args[0], textExpr: node.args[1] };
+  return { levelExpr: null, textExpr: node.args[0] };
 }
 
 function matchesKeyCombo(e, combo) {
@@ -924,12 +1026,93 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       region.textContent = String(message ?? '');
     }, 30);
   }
-  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate, replace, announce }, callbacks.bindings || {});
+  // focus("#main") / focus("search-input"): move keyboard focus to an element
+  // by id, Host(name:), or CSS selector. Adds tabindex="-1" if needed so
+  // landmarks like <main> can receive programmatic focus (WCAG 2.4.1 / 2.4.3).
+  function focus(target) {
+    if (!target) return false;
+    const s = String(target).trim();
+    if (!s) return false;
+    let el = null;
+    if (s.startsWith('#') || s.startsWith('.') || s.startsWith('[')) {
+      try { el = doc.querySelector(s); } catch {}
+    } else {
+      el = doc.getElementById(s) || hosts.get(s) || null;
+    }
+    if (!el || typeof el.focus !== 'function') return false;
+    if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
+    el.focus();
+    return true;
+  }
+  function motionDisabled() {
+    if (callbacks.reducedMotion === false) return false;
+    return Boolean(win?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+  }
+  function normalizeMotion(spec, isExit = false) {
+    if (!spec || spec === 'none' || spec === false) return null;
+    const obj = typeof spec === 'string' ? { preset: spec } : spec;
+    const preset = MOTION_PRESETS[obj.preset || obj.name];
+    const frames = Array.isArray(obj.keyframes)
+      ? obj.keyframes
+      : (obj.from && obj.to)
+        ? [obj.from, obj.to]
+        : preset
+          ? (isExit ? [preset[1], preset[0]] : preset)
+          : null;
+    if (!frames) return null;
+    const rawEase = obj.easing || (isExit ? 'ease-in' : 'cubic-bezier(0.16, 1, 0.3, 1)');
+    return {
+      frames,
+      duration: Number.isFinite(Number(obj.duration)) ? Number(obj.duration) : (isExit ? 120 : 180),
+      easing: EASING_ALIASES[rawEase] || rawEase,
+    };
+  }
+  function runEnterMotion(el, spec) {
+    if (!el || typeof el.animate !== 'function' || motionDisabled()) return;
+    const m = normalizeMotion(spec, false);
+    if (!m) return;
+    try { el.animate(m.frames, { duration: m.duration, easing: m.easing, fill: 'backwards' }); } catch {}
+  }
+  function runExitMotion(el, spec) {
+    if (!el || !el.isConnected || typeof el.animate !== 'function' || motionDisabled() || !doc.body) return;
+    const m = normalizeMotion(spec, true);
+    if (!m) return;
+    const r = el.getBoundingClientRect?.();
+    if (!r || (r.width === 0 && r.height === 0)) return;
+    try {
+      const ghost = el.cloneNode(true);
+      ghost.setAttribute('aria-hidden', 'true');
+      ghost.style.position = 'fixed';
+      ghost.style.left = `${r.left}px`;
+      ghost.style.top = `${r.top}px`;
+      ghost.style.width = `${r.width}px`;
+      ghost.style.height = `${r.height}px`;
+      ghost.style.margin = '0';
+      ghost.style.pointerEvents = 'none';
+      ghost.style.zIndex = '9999';
+      doc.body.appendChild(ghost);
+      const anim = ghost.animate(m.frames, { duration: m.duration, easing: m.easing, fill: 'forwards' });
+      anim.onfinish = () => ghost.remove();
+      anim.oncancel = () => ghost.remove();
+    } catch {}
+  }
+  function matchStateAnim(anims, from, to) {
+    if (!anims || !anims.length) return null;
+    return (
+      anims.find((a) => a.from === from && a.to === to) ||
+      anims.find((a) => a.from === from && a.to === '*') ||
+      anims.find((a) => a.from === '*' && a.to === to) ||
+      anims.find((a) => a.from === '*' && a.to === '*') ||
+      null
+    );
+  }
+  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate, replace, announce, focus }, callbacks.bindings || {});
+  let externNames = EMPTY_ARRAY;
   // Generated ES modules attach static evaluators. JSON programs deliberately
   // retain the legacy fallback below for playgrounds and tooling, but a module
   // built with `--format js` never reaches `new Function`.
-  const compile = (expr, varNames, localNames) =>
-    compileExpr(expr, varNames, localNames, staticProgram.expressions?.[expr], externs);
+  const compile = (expr, varNames, localNames = EMPTY_ARRAY) =>
+    compileExpr(expr, varNames, localNames, staticProgram.expressions?.[expr], externs, externNames);
   const programFns = buildFunctions(ast, externs);
   Object.assign(externs, programFns);
 
@@ -945,7 +1128,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     contexts.set(ctxDecl.name, ctxRec);
     externs[ctxDecl.name] = ctxObj;
   }
-  const externNames = Object.keys(externs).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+  externNames = Object.keys(externs).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
   // Host functions the program didn't declare with `extern fn` may return
   // something new for the same arguments (a clock, host state): a view that
   // calls one in its render or lets re-evaluates everything on every update.
@@ -959,24 +1142,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
 
   function recomputeContext(ctx) {
     for (const d of ctx.derived) {
-      ctx.obj[d.name] = safeEval(d.fn, ctx.obj, externs, d.expr);
+      ctx.obj[d.name] = safeEval(d.fn, ctx.obj, EMPTY_LOCALS, d.expr);
     }
   }
   for (const ctx of contexts.values()) {
     const savedCtx = hydrating && initialContexts && initialContexts[ctx.decl.name];
-    const extForCtx = externNames.filter((n) => !ctx.varNames.includes(n));
     for (const st of ctx.decl.stores) {
       if (savedCtx && Object.prototype.hasOwnProperty.call(savedCtx, st.name)) {
         ctx.obj[st.name] = savedCtx[st.name];
       } else {
-        const fn = compile(st.initExpr, ctx.varNames, extForCtx);
-        ctx.obj[st.name] = safeEval(fn, ctx.obj, externs, st.initExpr);
+        const fn = compile(st.initExpr, ctx.varNames, EMPTY_ARRAY);
+        ctx.obj[st.name] = safeEval(fn, ctx.obj, EMPTY_LOCALS, st.initExpr);
       }
     }
     ctx.derived = (ctx.decl.derived || []).map((d) => ({
       name: d.name,
       expr: d.expr,
-      fn: compile(d.expr, ctx.varNames, extForCtx),
+      fn: compile(d.expr, ctx.varNames, EMPTY_ARRAY),
     }));
     recomputeContext(ctx);
     ctx.lastValues = Object.fromEntries(ctx.varNames.map((name) => [name, ctx.obj[name]]));
@@ -1061,7 +1243,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const derivedNames = (decl.derived || []).map((d) => d.name);
     // `view Row(check: bool = false)`: defaults for props that aren't given
     const propDefaults = new Map(
-      decl.params.filter((p) => p.default !== undefined).map((p) => [p.name, { expr: p.default, fn: compile(p.default, [], externNames) }]),
+      decl.params.filter((p) => p.default !== undefined).map((p) => [p.name, { expr: p.default, fn: compile(p.default, EMPTY_ARRAY, EMPTY_ARRAY) }]),
     );
     const states = new Map();
     for (const s of decl.states) {
@@ -1069,12 +1251,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
     const hostStyle = compileStyle(decl.style);
     const varNames = dedupe([...propNames, ...storeNames, ...derivedNames]);
-    const viewExterns = externNames.filter((n) => !propNames.includes(n) && !storeNames.includes(n) && !derivedNames.includes(n));
     const viewExprCache = new Map();
     const compileViewExpr = (expr) => {
       let fn = viewExprCache.get(expr);
       if (!fn) {
-        fn = compile(expr, varNames, viewExterns);
+        fn = compile(expr, varNames, EMPTY_ARRAY);
         viewExprCache.set(expr, fn);
       }
       return fn;
@@ -1090,8 +1271,6 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       // `let` values, in order (a later one may use an earlier one)
       derived: (decl.derived || []).map((d) => ({ name: d.name, expr: d.expr, fn: compileViewExpr(d.expr), deps: exprDeps(d.expr) })),
       varNames,
-      // host functions visible in this view: its own props/stores win on a name clash
-      externNames: viewExterns,
       compile: compileViewExpr,
       states,
       firstState: decl.states[0] || null,
@@ -1106,7 +1285,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   function propValue(meta, name, value) {
     if (value !== undefined) return value;
     const d = meta.propDefaults.get(name);
-    return d ? safeEval(d.fn, {}, externs, d.expr) : undefined;
+    return d ? safeEval(d.fn, EMPTY, EMPTY_LOCALS, d.expr) : undefined;
   }
 
   // `let` values: recomputed before every update and when an effect follows a dirty store write.
@@ -1114,7 +1293,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const derived = inst.meta.derived;
     for (let i = 0; i < derived.length; i++) {
       const d = derived[i];
-      inst.vars[d.name] = safeEval(d.fn, inst.vars, externs, d.expr);
+      inst.vars[d.name] = safeEval(d.fn, inst.vars, EMPTY_LOCALS, d.expr);
     }
   }
 
@@ -1174,7 +1353,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     if (savedInst && savedInst.state && meta.states.has(savedInst.state)) {
       inst.state = savedInst.state;
     }
-    const initLocals = externs;
+    const initLocals = EMPTY_LOCALS;
     for (let i = 0; i < meta.storeInits.length; i++) {
       const st = meta.storeInits[i];
       if (savedInst && savedInst.stores && Object.prototype.hasOwnProperty.call(savedInst.stores, st.name)) {
@@ -1365,12 +1544,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     inst.host = host;
     if (meta.hostStyle.dynamic.length > 0) {
       inst.hostBindings = meta.hostStyle.dynamic.map((d) => ({
-        fn: compile(d.expr, meta.varNames, inst.meta.externNames),
+        fn: compile(d.expr, meta.varNames, EMPTY_ARRAY),
         expr: d.expr,
         last: UNSET,
         apply: (v) => applyInlineStyle(host, d.key, v),
       }));
-      runBindings(inst.hostBindings, inst.vars, externs);
+      runBindings(inst.hostBindings, inst.vars, EMPTY_LOCALS);
     } else {
       inst.hostBindings = EMPTY_ARRAY;
     }
@@ -1388,10 +1567,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       const render = st.decl.render;
       const len = render.length;
       const blocks = new Array(len);
-      const extNames = inst.meta.externNames;
       const host = inst.host;
       for (let i = 0; i < len; i++) {
-        const b = mountNode(render[i], inst, extNames, externs, idxStr(i));
+        const b = mountNode(render[i], inst, EMPTY_ARRAY, EMPTY_LOCALS, idxStr(i));
         blocks[i] = b;
         if (!hydrating || b.el.parentNode !== host) host.appendChild(b.el);
       }
@@ -1435,7 +1613,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     if (inst.meta.derived.length && (changes || inst.mountedState !== inst.state)) {
       for (let i = 0; i < inst.meta.derived.length; i++) {
         const d = inst.meta.derived[i];
-        const next = safeEval(d.fn, inst.vars, externs, d.expr);
+        const next = safeEval(d.fn, inst.vars, EMPTY_LOCALS, d.expr);
         if (next !== inst.vars[d.name]) {
           inst.vars[d.name] = next;
           if (changes === STAR_SET) continue;
@@ -1445,15 +1623,26 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       }
     }
     if (inst.mountedState !== inst.state) {
+      const fromState = inst.mountedState;
+      const toState = inst.state;
+      const edgeAnim = matchStateAnim(inst.decl.animations, fromState, toState);
       inst.subtreeDirty = false;
+      if (edgeAnim?.exit) {
+        const spec = { preset: edgeAnim.exit, duration: edgeAnim.duration, easing: edgeAnim.easing };
+        for (const b of inst.blocks) runExitMotion(b.el, spec);
+      }
       unmountState(inst);
       mountState(inst);
+      if (edgeAnim?.enter) {
+        const spec = { preset: edgeAnim.enter, duration: edgeAnim.duration, easing: edgeAnim.easing };
+        for (const b of inst.blocks) runEnterMotion(b.el, spec);
+      }
       // freshly mounted blocks already reflect current vars
-      runBindings(inst.hostBindings, inst.vars, externs);
+      runBindings(inst.hostBindings, inst.vars, EMPTY_LOCALS);
       return;
     }
     if (changes && changes.size > 0 && inst.hostBindings.length > 0) {
-      runBindings(inst.hostBindings, inst.vars, externs);
+      runBindings(inst.hostBindings, inst.vars, EMPTY_LOCALS);
     }
     const childChanges = changes || EMPTY_SET;
     for (const b of inst.blocks) b.update(childChanges);
@@ -1670,7 +1859,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
 
   function mountElement(node, inst, localNames, locals, path) {
     const vn = inst.meta.varNames;
-    const isDefaultScope = localNames === inst.meta.externNames;
+    const isDefaultScope = localNames === EMPTY_ARRAY;
     const plan = getNodePlan(node);
     const sc = plan.sc;
     const scCls = plan.scCls;
@@ -1686,8 +1875,30 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       });
     let el;
     let children = null;
+    let onDispose = null;
 
     switch (node.tag) {
+      case 'Heading': {
+        const hm = headingMeta(node);
+        const rawLvl = hm.levelExpr !== undefined && hm.levelExpr !== null
+          ? safeEval(isDefaultScope ? inst.meta.compile(hm.levelExpr) : compile(hm.levelExpr, vn, localNames), inst.vars, locals, hm.levelExpr)
+          : 2;
+        const lvl = clampHeadingLevel(rawLvl);
+        const c = claim(`h${lvl}`);
+        el = c.el;
+        if (!c.claimed) el.className = withCls(`f4-heading f4-h${lvl}`);
+        if (hm.textExpr !== undefined) {
+          const lit = staticStringLiteral(hm.textExpr);
+          if (lit !== null) {
+            if (!c.claimed) el.textContent = lit;
+          } else if (c.claimed) {
+            bind(hm.textExpr, (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
+          } else {
+            bind(hm.textExpr, (v) => { el.textContent = v ?? ''; });
+          }
+        }
+        break;
+      }
       case 'Text': {
         const c = claim('div');
         el = c.el;
@@ -1852,7 +2063,19 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (!c.claimed) {
           el.className = withCls('f4-image');
           el.decoding = 'async';
-          el.loading = 'lazy';
+          el.loading = node.namedArgs.loading !== undefined ? 'eager' : 'lazy';
+        }
+        if (node.namedArgs.loading !== undefined) {
+          bind(node.namedArgs.loading, (v) => {
+            const m = String(v ?? 'lazy').toLowerCase();
+            el.loading = m === 'eager' ? 'eager' : 'lazy';
+          });
+        }
+        if (node.namedArgs.decoding !== undefined) {
+          bind(node.namedArgs.decoding, (v) => {
+            const m = String(v ?? 'async').toLowerCase();
+            el.decoding = m === 'sync' || m === 'auto' ? m : 'async';
+          });
         }
         const srcExpr = node.namedArgs.src !== undefined ? node.namedArgs.src : node.args[0];
         if (srcExpr !== undefined) {
@@ -1948,7 +2171,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       case 'Dialog': {
         // A modal on the native <dialog>: showModal() gives the focus trap, the
         // inert page behind it, aria-modal and focus restore on close. `open:`
-        // is the source of truth; Escape asks the app to close it (on_close).
+        // is the source of truth; Escape or backdrop click asks the app to close (on_close).
         const c = claim('dialog');
         el = c.el;
         if (!c.claimed) el.className = withCls('f4-dialog');
@@ -1958,17 +2181,31 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         leaveHydrate();
         const dialog = el;
         let wantOpen = node.namedArgs.open === undefined;
+        let opener = null;
+        const restoreOpener = () => {
+          const prev = opener;
+          opener = null;
+          if (prev && prev.isConnected && typeof prev.focus === 'function') {
+            const ae = doc.activeElement;
+            if (!ae || ae === doc.body || dialog.contains(ae)) {
+              queueMicrotask(() => { if (prev.isConnected) prev.focus(); });
+            }
+          }
+        };
         const sync = () => {
           if (wantOpen) {
             if (!dialog.isConnected) return queueMicrotask(sync); // not in the page yet
             if (dialog.open && dialog.matches && !dialog.matches(':modal')) dialog.close(); // server-rendered open
             if (!dialog.open) {
+              const ae = doc.activeElement;
+              if (ae && ae !== doc.body && !dialog.contains(ae)) opener = ae;
               if (typeof dialog.showModal === 'function') dialog.showModal();
               else dialog.setAttribute('open', '');
             }
           } else if (dialog.open || dialog.hasAttribute('open')) {
             if (typeof dialog.close === 'function') dialog.close();
             else dialog.removeAttribute('open');
+            restoreOpener();
           }
         };
         if (node.namedArgs.open !== undefined) bind(node.namedArgs.open, (v) => { wantOpen = Boolean(v); sync(); });
@@ -1978,6 +2215,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           e.preventDefault();
           if (onClose) invokeEffect(inst, onClose);
         });
+        dialog.addEventListener('click', (e) => {
+          if (e.target !== dialog || !onClose || e.detail === 0) return;
+          const r = dialog.getBoundingClientRect?.();
+          if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
+            invokeEffect(inst, onClose);
+          }
+        });
+        onDispose = () => {
+          if (dialog.open || dialog.hasAttribute('open')) {
+            if (typeof dialog.close === 'function') dialog.close();
+            else dialog.removeAttribute('open');
+            restoreOpener();
+          }
+        };
         break;
       }
       case 'Form': {
@@ -2188,6 +2439,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     if (plan.hasAutofocus) {
       const af = compile(na.autofocus, vn, localNames);
       if (safeEval(af, inst.vars, locals, na.autofocus)) {
+        el.autofocus = true;
+        el.setAttribute('autofocus', '');
         queueMicrotask(() => {
           if (!el.isConnected) return;
           el.focus();
@@ -2195,8 +2448,16 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         });
       }
     }
+    if (!hydrating && na.enter !== undefined) {
+      const enterFn = isDefaultScope ? inst.meta.compile(na.enter) : compile(na.enter, vn, localNames);
+      const spec = safeEval(enterFn, inst.vars, locals, na.enter);
+      if (spec) queueMicrotask(() => { if (el.isConnected) runEnterMotion(el, spec); });
+    }
+    const exitSpecFn = na.exit !== undefined
+      ? (isDefaultScope ? inst.meta.compile(na.exit) : compile(na.exit, vn, localNames))
+      : null;
 
-    if (!children && bindings.length === 0 && node.tag !== 'Host') {
+    if (!children && bindings.length === 0 && node.tag !== 'Host' && !onDispose && !exitSpecFn) {
       return { el, deps: EMPTY_SET, update: NOOP, dispose: NOOP };
     }
 
@@ -2226,6 +2487,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (children) for (const c of children) c.update(changes);
       },
       dispose() {
+        if (exitSpecFn) runExitMotion(el, safeEval(exitSpecFn, inst.vars, locals, na.exit));
+        if (onDispose) onDispose();
         if (children) for (const c of children) c.dispose();
         if (node.tag === 'Host') clearHost(hostName, el, { instanceKey: inst.key, viewName: inst.viewName, path });
       },
@@ -2582,7 +2845,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       let pick = -1;
       for (let i = 0; i < arms.length; i++) {
         const a = arms[i];
-        const scope = { ...locals, __m: value };
+        const scope = Object.create(locals || EMPTY_LOCALS);
+        scope.__m = value;
         if (a.arm.binding) scope[a.arm.binding] = a.arm.bindingExpr === '__m.value' ? value?.value : value;
         if (safeEval(a.test, inst.vars, scope, a.arm.test)) {
           pick = i;
@@ -3045,6 +3309,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       if (e.cancelBubble) return;
       t = t.parentNode;
     }
+    if (type === 'keydown' && !e.defaultPrevented) handleAriaArrows(e);
   }
 
   // ---- drag and drop (in-app payloads; other drags pass through) -------------
@@ -3115,12 +3380,17 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   const hasKeyHandlers = ast.views.some((v) => v.states.some((s) => s.keyHandlers && s.keyHandlers.length));
   function onDocKeyDown(e) {
     if (destroyed) return;
+    const inEditable = isEditableTarget(e.target);
+    const openDialog = e.target?.closest?.('dialog[open]') || null;
     // innermost first: a menu or sheet handles Escape before the view around it
     for (const inst of [...instances.values()].reverse()) {
       if (inst.disposed) continue;
+      // Don't let an outer view's Escape steal native <dialog> cancel/on_close
+      if (openDialog && e.key === 'Escape' && inst.host && !openDialog.contains(inst.host)) continue;
       const st = inst.meta.states.get(inst.state);
       if (!st || !st.decl.keyHandlers || !st.decl.keyHandlers.length) continue;
       for (const kh of st.decl.keyHandlers) {
+        if (inEditable && !comboAllowsInInput(kh.combo)) continue;
         if (matchesKeyCombo(e, kh.combo)) {
           e.preventDefault();
           runEffect(inst, kh.body, []);
@@ -3343,10 +3613,11 @@ export function renderToString(ast, options = {}) {
   const parsed = parseUrl(options.url || '/');
   const route = { path: parsed.path, query: parsed.query, hash: parsed.hash, params: {} };
   const noop = () => {};
-  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate: noop, replace: noop, announce: noop }, options.bindings || {});
+  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate: noop, replace: noop, announce: noop, focus: noop }, options.bindings || {});
   const staticProgram = ast.__foarCompiled || EMPTY;
-  const compile = (expr, varNames, localNames) =>
-    compileExpr(expr, varNames, localNames, staticProgram.expressions?.[expr], externs);
+  let externNames = EMPTY_ARRAY;
+  const compile = (expr, varNames, localNames = EMPTY_ARRAY) =>
+    compileExpr(expr, varNames, localNames, staticProgram.expressions?.[expr], externs, externNames);
   Object.assign(externs, buildFunctions(ast, externs));
   const serializedInstances = {};
   const serializedContexts = {};
@@ -3364,20 +3635,19 @@ export function renderToString(ast, options = {}) {
   for (const ctxDecl of ast.contexts || []) {
     externs[ctxDecl.name] = {};
   }
-  const externNames = Object.keys(externs).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
+  externNames = Object.keys(externs).filter((n) => /^[A-Za-z_$][\w$]*$/.test(n));
   for (const ctxDecl of contextsInOrder(ast.contexts)) {
     const storeNames = ctxDecl.stores.map((s) => s.name);
     const derivedNames = (ctxDecl.derived || []).map((d) => d.name);
     const varNames = dedupe([...storeNames, ...derivedNames]);
-    const ctxExt = externNames.filter((n) => !varNames.includes(n));
     const obj = externs[ctxDecl.name];
     const snap = {};
     for (const st of ctxDecl.stores) {
-      obj[st.name] = evalSafe(st.initExpr, varNames, obj, ctxExt, externs);
+      obj[st.name] = evalSafe(st.initExpr, varNames, obj, EMPTY_ARRAY, EMPTY_LOCALS);
       snap[st.name] = obj[st.name];
     }
     for (const d of ctxDecl.derived || []) {
-      obj[d.name] = evalSafe(d.expr, varNames, obj, ctxExt, externs);
+      obj[d.name] = evalSafe(d.expr, varNames, obj, EMPTY_ARRAY, EMPTY_LOCALS);
     }
     for (const ef of ctxDecl.effects || []) obj[ef.name] = noop;
     serializedContexts[ctxDecl.name] = snap;
@@ -3408,13 +3678,12 @@ export function renderToString(ast, options = {}) {
     const storeNames = decl.stores.map((s) => s.name);
     const derivedNames = (decl.derived || []).map((d) => d.name);
     const varNames = dedupe([...propNames, ...storeNames, ...derivedNames]);
-    const viewExterns = externNames.filter((n) => !varNames.includes(n));
     const vars = {};
     for (const p of decl.params) {
-      vars[p.name] = props[p.name] !== undefined || p.default === undefined ? props[p.name] : evalSafe(p.default, [], {}, externNames, externs);
+      vars[p.name] = props[p.name] !== undefined || p.default === undefined ? props[p.name] : evalSafe(p.default, EMPTY_ARRAY, EMPTY, EMPTY_ARRAY, EMPTY_LOCALS);
     }
-    for (const s of decl.stores) vars[s.name] = evalSafe(s.initExpr, varNames, vars, viewExterns, externs);
-    for (const d of decl.derived || []) vars[d.name] = evalSafe(d.expr, varNames, vars, viewExterns, externs);
+    for (const s of decl.stores) vars[s.name] = evalSafe(s.initExpr, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
+    for (const d of decl.derived || []) vars[d.name] = evalSafe(d.expr, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
 
     const firstState = decl.states[0];
     const stateName = firstState ? firstState.name : 'Initial';
@@ -3423,9 +3692,9 @@ export function renderToString(ast, options = {}) {
     serializedInstances[key] = { state: stateName, stores: storesSnap };
 
     const cls = ['f4-view-host', `f4-view-${decl.name}`, decl.style?.cls].filter(Boolean).join(' ');
-    const st = styleAttr(decl.style, varNames, vars, viewExterns, externs);
+    const st = styleAttr(decl.style, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
     const inner = firstState
-      ? firstState.render.map((n, i) => renderNode(n, key, decl.name, varNames, vars, viewExterns, externs, String(i), slotCtx)).join('')
+      ? firstState.render.map((n, i) => renderNode(n, key, decl.name, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS, String(i), slotCtx)).join('')
       : '';
     return `<div${attrsStr([['class', cls], ['data-view-name', decl.name], ['data-key', key], ['data-state-name', stateName], ['style', st], ...hostAttrs])}>${inner}</div>`;
   }
@@ -3642,6 +3911,12 @@ export function renderToString(ast, options = {}) {
     };
 
     switch (node.tag) {
+      case 'Heading': {
+        const hm = headingMeta(node);
+        const lvl = clampHeadingLevel(hm.levelExpr !== undefined && hm.levelExpr !== null ? evalSafe(hm.levelExpr, vn, vars, ln, locals) : 2);
+        const txt = hm.textExpr !== undefined ? evalSafe(hm.textExpr, vn, vars, ln, locals) ?? '' : '';
+        return `<h${lvl}${commonAttrs(`f4-heading f4-h${lvl}`)}>${escapeHtml(txt)}</h${lvl}>`;
+      }
       case 'Text': {
         const txt = node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '';
         const extra = node.events.on_click || node.events.on_double_click ? [['data-clickable', '']] : [];

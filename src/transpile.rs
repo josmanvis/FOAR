@@ -14,10 +14,8 @@ struct Rules {
     async_transition: Regex,
     transition: Regex,
     emit: Regex,
-    if_no_parens: Regex,
     if_let_some: Regex,
     for_in: Regex,
-    while_no_parens: Regex,
     loop_kw: Regex,
 }
 
@@ -35,13 +33,10 @@ fn rules() -> &'static Rules {
         async_transition: Regex::new(r"([a-zA-Z0-9_]+)[ \t\r\n]*\(([^)]*)\)[ \t\r\n]*->[ \t\r\n]*transition[ \t\r\n]*\([ \t\r\n]*([a-zA-Z0-9_]+)[ \t\r\n]*\)[ \t\r\n]*;").unwrap(),
         transition: Regex::new(r"(?-u:\b)transition[ \t\r\n]+([a-zA-Z0-9_]+)[ \t\r\n]*;").unwrap(),
         emit: Regex::new(r"(?-u:\b)emit[ \t\r\n]+([a-zA-Z0-9_]+)[ \t\r\n]*\(([^)]*)\)[ \t\r\n]*;").unwrap(),
-        // `if cond {` (no parens) -> `if (cond) {`
-        if_no_parens: Regex::new(r"(?-u:\b)if[ \t\r\n]+([^({][^{]*)\{").unwrap(),
         // `if let Some(x) = expr {` (any expression)
         if_let_some: Regex::new(r"(?-u:\b)if[ \t\r\n]+let[ \t\r\n]+Some[ \t\r\n]*\([ \t\r\n]*([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]*\)[ \t\r\n]*=[ \t\r\n]*([^{]+?)[ \t\r\n]*\{").unwrap(),
         // `for x in items {` / `for i in 0..n {` / `for i in 1..=n {`
         for_in: Regex::new(r"(?-u:\b)for[ \t\r\n]+([A-Za-z_][A-Za-z0-9_]*)[ \t\r\n]+in[ \t\r\n]+([^{]+?)[ \t\r\n]*\{").unwrap(),
-        while_no_parens: Regex::new(r"(?-u:\b)while[ \t\r\n]+([^({ \t\r\n][^{]*)\{").unwrap(),
         loop_kw: Regex::new(r"(?-u:\b)loop[ \t\r\n]*\{").unwrap(),
     })
 }
@@ -79,10 +74,8 @@ pub fn rust_idioms_to_js(code: &str) -> String {
             out = s;
         }
     }
-    if out.contains("while") {
-        if let std::borrow::Cow::Owned(s) = r.while_no_parens.replace_all(&out, |c: &regex::Captures| format!("while ({}) {{", c[1].trim())) {
-            out = s;
-        }
+    if out.contains("while") && out.contains('{') {
+        out = parenthesize_kw_cond(&out, "while");
     }
     if out.contains("loop") {
         if let std::borrow::Cow::Owned(s) = r.loop_kw.replace_all(&out, "while (true) {") {
@@ -135,9 +128,151 @@ pub fn rust_idioms_to_js(code: &str) -> String {
         }
     }
     if has_if && out.contains('{') {
-        if let std::borrow::Cow::Owned(s) = r.if_no_parens.replace_all(&out, |c: &regex::Captures| format!("if ({}) {{", c[1].trim())) {
-            out = s;
+        out = parenthesize_kw_cond(&out, "if");
+    }
+    out
+}
+
+/// True iff `s` begins with `(` and that opening paren's matching `)` is the final byte.
+fn is_single_wrapped_parens(s: &str) -> bool {
+    let b = s.as_bytes();
+    if b.len() < 2 || b[0] != b'(' || b[b.len() - 1] != b')' {
+        return false;
+    }
+    let mut depth = 0usize;
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            if c == b'\\' {
+                i += 2;
+                continue;
+            }
+            if c == q {
+                quote = None;
+            }
+        } else {
+            match c {
+                b'"' | b'\'' | b'`' => quote = Some(c),
+                b'(' | b'[' | b'{' => depth += 1,
+                b')' | b']' | b'}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return i == b.len() - 1;
+                    }
+                }
+                _ => {}
+            }
         }
+        i += 1;
+    }
+    false
+}
+
+/// Rewrites Rust-style `if cond {` / `while cond {` (including conditions that start with a
+/// parenthesized sub-expression like `if (a ?? "") == "x" && ok {`) into valid JS `if (cond) {`,
+/// skipping string literals and already-wrapped `if (cond) {`.
+fn parenthesize_kw_cond(src: &str, kw: &str) -> String {
+    let b = src.as_bytes();
+    let kwb = kw.as_bytes();
+    let mut out = String::with_capacity(src.len() + 8);
+    let mut quote: Option<u8> = None;
+    let mut i = 0;
+    while i < b.len() {
+        let c = b[i];
+        if let Some(q) = quote {
+            let start = i;
+            if c == b'\\' && i + 1 < b.len() {
+                i += 1;
+                i += src[i..].chars().next().unwrap().len_utf8();
+            } else {
+                if c == q {
+                    quote = None;
+                }
+                i += src[i..].chars().next().unwrap().len_utf8();
+            }
+            out.push_str(&src[start..i]);
+            continue;
+        }
+        if matches!(c, b'"' | b'\'' | b'`') {
+            quote = Some(c);
+            out.push(c as char);
+            i += 1;
+            continue;
+        }
+        let prev_ok = i == 0 || {
+            let p = b[i - 1];
+            !(p.is_ascii_alphanumeric() || p == b'_' || p == b'.')
+        };
+        if prev_ok && src[i..].starts_with(kw) {
+            let after_kw = i + kwb.len();
+            let next_ok = after_kw < b.len() && matches!(b[after_kw], b' ' | b'\t' | b'\r' | b'\n' | b'(');
+            if next_ok {
+                let mut j = after_kw;
+                while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\r' | b'\n') {
+                    j += 1;
+                }
+                let is_if_let = kw == "if"
+                    && src[j..].starts_with("let")
+                    && b.get(j + 3).is_some_and(|x| matches!(x, b' ' | b'\t' | b'\r' | b'\n'));
+                if !is_if_let && j < b.len() && b[j] != b'{' {
+                    // Scan condition to the first `{` at paren/bracket depth 0 (skipping strings).
+                    let mut k = j;
+                    let mut depth = 0usize;
+                    let mut cq: Option<u8> = None;
+                    let mut brace_pos: Option<usize> = None;
+                    while k < b.len() {
+                        let ch = b[k];
+                        if let Some(q) = cq {
+                            if ch == b'\\' {
+                                k += 2;
+                                continue;
+                            }
+                            if ch == q {
+                                cq = None;
+                            }
+                        } else {
+                            match ch {
+                                b'"' | b'\'' | b'`' => cq = Some(ch),
+                                b'(' | b'[' => depth += 1,
+                                b')' | b']' => {
+                                    if depth == 0 {
+                                        break;
+                                    }
+                                    depth -= 1;
+                                }
+                                b'{' if depth == 0 => {
+                                    brace_pos = Some(k);
+                                    break;
+                                }
+                                b';' if depth == 0 => break,
+                                _ => {}
+                            }
+                        }
+                        k += 1;
+                    }
+                    if let Some(bp) = brace_pos {
+                        let cond = src[j..bp].trim();
+                        if !cond.is_empty() {
+                            if is_single_wrapped_parens(cond) {
+                                out.push_str(&src[i..=bp]);
+                            } else {
+                                out.push_str(kw);
+                                out.push_str(" (");
+                                out.push_str(cond);
+                                out.push_str(") {");
+                            }
+                            i = bp + 1;
+                            continue;
+                        }
+                    }
+                }
+            }
+        }
+        let ch = src[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
     }
     out
 }
@@ -263,6 +398,31 @@ mod tests {
         assert_eq!(rust_idioms_to_js("xs.map(|x| { let y = x; y })"), "xs.map((x) => { let y = x; y })");
         assert_eq!(rust_idioms_to_js("xs.map(|x| {})"), "xs.map((x) => ({}))");
         assert_eq!(rust_idioms_to_js("todos.filter(|t| t.text.contains(q))"), "todos.filter((t) => t.text.toLowerCase().includes(String(q).toLowerCase()))");
+        // Conditions beginning with a parenthesized sub-expression must still be wrapped for JS:
+        assert_eq!(
+            rust_idioms_to_js("if (c.id ?? \"\") == \"research\" && ok { go(); }"),
+            "if ((c.id ?? \"\") == \"research\" && ok) { go(); }"
+        );
+        assert_eq!(
+            rust_idioms_to_js("if a > 0 { x(); } else if (b ?? \"\") == \"y\" { y(); }"),
+            "if (a > 0) { x(); } else if ((b ?? \"\") == \"y\") { y(); }"
+        );
+        assert_eq!(
+            rust_idioms_to_js("if (a && b) { go(); }"),
+            "if (a && b) { go(); }"
+        );
+        assert_eq!(
+            rust_idioms_to_js("while (i + 1) < n { i += 1; }"),
+            "while ((i + 1) < n) { i += 1; }"
+        );
+        assert_eq!(
+            rust_idioms_to_js("let s = \"if x { y }\";"),
+            "let s = \"if x { y }\";"
+        );
+        assert_eq!(
+            rust_idioms_to_js("if ok { label = \"⌘K · open\"; }"),
+            "if (ok) { label = \"⌘K · open\"; }"
+        );
     }
     #[test]
     fn strings() {

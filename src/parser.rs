@@ -104,7 +104,7 @@ pub fn is_dom_event(name: &str) -> bool {
 }
 
 const BUILTIN_ELEMENTS: &[&str] = &[
-    "Text", "Button", "Input", "TextArea", "Checkbox", "RichText", "Image", "Spinner",
+    "Text", "Heading", "Button", "Input", "TextArea", "Checkbox", "RichText", "Image", "Spinner",
     "Row", "Column", "List", "If", "Match", "Router", "Route", "Link", "Slot", "Portal", "Catch",
     "Form", "Select", "Option", "Slider", "Progress", "Island", "Dialog",
     "Host", "Video", "Canvas", "Svg",
@@ -538,6 +538,7 @@ impl<'s> Parser<'s> {
         let mut stores = Vec::new();
         let mut style = None;
         let mut on_unmount = None;
+        let mut animations: Vec<(StateAnim, usize, usize)> = Vec::new();
         let mut states = Vec::new();
         while !self.at_end() && !self.is("}") {
             if self.is("use") {
@@ -602,6 +603,8 @@ impl<'s> Parser<'s> {
                 self.expect("}")?;
                 let ctx = Ctx { view: Some(&name), is_host: true, allow_dynamic: true };
                 style = Some(self.compile_style(&block, &format!("f4-{}", name), &ctx)?);
+            } else if self.is("animate") {
+                animations.push(self.parse_animate()?);
             } else if self.is("on_unmount") {
                 self.advance();
                 let body = self.parse_balanced_braces()?;
@@ -619,8 +622,83 @@ impl<'s> Parser<'s> {
         }
         self.expect("}")?;
         self.check_handlers(&name, &states)?;
+        // Verify state-edge animation targets refer to real states of this view (or `*`).
+        let state_names: Vec<&str> = states.iter().map(|s| s.name.as_str()).collect();
+        let mut verified_anims = Vec::with_capacity(animations.len());
+        for (anim, from_at, to_at) in animations {
+            if anim.from != "*" && !state_names.contains(&anim.from.as_str()) {
+                let hint = crate::typecheck::did_you_mean(&anim.from, state_names.iter().copied());
+                return Err(err_at(self.src, from_at, format!("View {} has no state '{}' in animate rule{}", name, anim.from, hint)));
+            }
+            if anim.to != "*" && !state_names.contains(&anim.to.as_str()) {
+                let hint = crate::typecheck::did_you_mean(&anim.to, state_names.iter().copied());
+                return Err(err_at(self.src, to_at, format!("View {} has no state '{}' in animate rule{}", name, anim.to, hint)));
+            }
+            verified_anims.push(anim);
+        }
         self.cur_view = None;
-        Ok(ViewDecl { kind: "ViewDecl", name, type_params, params, uses, stores, derived, style, on_unmount, states })
+        Ok(ViewDecl { kind: "ViewDecl", name, type_params, params, uses, stores, derived, style, animations: verified_anims, on_unmount, states })
+    }
+
+    /// `animate From -> To { enter: fade-up; exit: fade; duration: 180ms; easing: spring; }`
+    /// Supports `*` wildcards on either side (`animate * -> * { crossfade; }`).
+    fn parse_animate(&mut self) -> PResult<(StateAnim, usize, usize)> {
+        self.expect("animate")?;
+        let from_at = self.peek().start;
+        let from = if self.eat("*") { "*".to_string() } else { self.expect_ident()? };
+        self.expect("->")?;
+        let to_at = self.peek().start;
+        let to = if self.eat("*") { "*".to_string() } else { self.expect_ident()? };
+        self.expect("{")?;
+        let mut enter = None;
+        let mut exit = None;
+        let mut duration = None;
+        let mut easing = None;
+        while !self.at_end() && !self.is("}") {
+            let key_at = self.peek().start;
+            let key = self.expect_ident()?;
+            if key == "crossfade" {
+                self.eat(";");
+                enter = Some("fade".to_string());
+                exit = Some("fade".to_string());
+                continue;
+            }
+            self.expect(":")?;
+            let mut val_toks = Vec::new();
+            while !self.at_end() && !self.is(";") && !self.is("}") {
+                val_toks.push(self.advance());
+            }
+            self.eat(";");
+            let raw = self.join_css(&val_toks).trim().trim_matches('"').to_string();
+            match key.as_str() {
+                "enter" => enter = Some(raw.replace(' ', "")),
+                "exit" => exit = Some(raw.replace(' ', "")),
+                "duration" => {
+                    let s = raw.replace(' ', "");
+                    let ms = if let Some(n) = s.strip_suffix("ms") {
+                        n.parse::<f64>().ok().map(|v| v.max(0.0).round() as u32)
+                    } else if let Some(n) = s.strip_suffix('s') {
+                        n.parse::<f64>().ok().map(|v| (v.max(0.0) * 1000.0).round() as u32)
+                    } else {
+                        s.parse::<f64>().ok().map(|v| v.max(0.0).round() as u32)
+                    };
+                    let Some(ms) = ms else {
+                        return Err(err_at(self.src, key_at, format!("Invalid animation duration '{}': use e.g. `180ms` or `0.2s`", raw)));
+                    };
+                    duration = Some(ms);
+                }
+                "easing" => easing = Some(raw),
+                _ => {
+                    return Err(err_at(
+                        self.src,
+                        key_at,
+                        format!("Unknown animate property '{}': use enter, exit, duration, easing, or crossfade", key),
+                    ));
+                }
+            }
+        }
+        self.expect("}")?;
+        Ok((StateAnim { from, to, enter, exit, duration, easing }, from_at, to_at))
     }
 
     fn compile_style(&mut self, block: &StyleBlock, cls: &str, ctx: &Ctx) -> PResult<Style> {
@@ -1192,11 +1270,23 @@ impl<'s> Parser<'s> {
                 tab_index = txt.parse::<i64>().ok();
             }
         }
+        let mut named_vals: Vec<(String, Option<String>)> = named
+            .iter()
+            .map(|(n, t, _)| (n.clone(), self.string_literal(t).or_else(|| (t.len() == 1 && t[0].kind == Kind::Num).then(|| self.text(&t[0]).to_string()))))
+            .collect();
+        // Heading(2, "Title"): first positional integer is the heading level
+        if tag == "Heading" && !named_vals.iter().any(|(n, _)| n == "level") {
+            if let Some((toks, _)) = pos.first() {
+                if toks.len() == 1 && toks[0].kind == Kind::Num {
+                    named_vals.push(("level".to_string(), Some(self.text(&toks[0]).to_string())));
+                }
+            }
+        }
         let el = crate::a11y::Element {
             tag,
             // Link("/path", "Text"): the text is the second argument
             text: pos.get(if tag == "Link" { 1 } else { 0 }).and_then(|(t, _)| self.string_literal(t)),
-            named: named.iter().map(|(n, t, _)| (n.clone(), self.string_literal(t).or_else(|| (t.len() == 1 && t[0].kind == Kind::Num).then(|| self.text(&t[0]).to_string())))).collect(),
+            named: named_vals,
             aria,
             aria_dynamic,
             tab_index,
@@ -1666,5 +1756,61 @@ mod tests {
         assert_eq!(e.line, 2);
         let e = compile("theme { --x: {y}; }").unwrap_err();
         assert!(e.message.contains("not allowed"));
+    }
+
+    #[test]
+    fn motion_pseudo_elements_and_builtins() {
+        let src = r##"
+            view Modal {
+                store open: bool = false;
+                animate Closed -> Open {
+                    enter: scale;
+                    exit: fade;
+                    duration: 180ms;
+                    easing: spring;
+                }
+                animate * -> Closed { crossfade; duration: 0.12s; }
+                state Closed {
+                    render {
+                        Heading(1, "Hello")
+                        Input(value: "", label: "Search").style({
+                            @placeholder { color: #888; }
+                        })
+                        Button("Open") -> on_click(OpenIt)
+                    }
+                    effect OpenIt() {
+                        transition Open;
+                        focus("#dlg-input");
+                        announce("Opened");
+                    }
+                }
+                state Open {
+                    render {
+                        Dialog(open: true, label: "Modal") {
+                            Heading(level: 2, "Inside")
+                            Input(id: "dlg-input", value: "", label: "Name", autofocus: true)
+                        } -> on_close(CloseIt).style({
+                            @backdrop { background: rgba(0, 0, 0, 0.6); }
+                        })
+                    }
+                    effect CloseIt() { transition Closed; }
+                }
+            }
+        "##;
+        let p = compile(src).unwrap();
+        assert_eq!(p.views[0].animations.len(), 2);
+        assert_eq!(p.views[0].animations[0].from, "Closed");
+        assert_eq!(p.views[0].animations[0].to, "Open");
+        assert_eq!(p.views[0].animations[0].enter.as_deref(), Some("scale"));
+        assert_eq!(p.views[0].animations[0].duration, Some(180));
+        assert_eq!(p.views[0].animations[1].duration, Some(120));
+        assert!(p.css.contains("::placeholder{color:#888}"), "{}", p.css);
+        assert!(p.css.contains("::backdrop{background:rgba(0, 0, 0, 0.6)}"), "{}", p.css);
+
+        let bad_state = compile("view V { animate Idle -> Missing { crossfade; } state Idle { render { Text(\"x\") } } }").unwrap_err();
+        assert!(bad_state.message.contains("no state 'Missing'"), "{}", bad_state.message);
+
+        let bad_focus = compile("view V { state S { render { Button(\"x\") -> on_click(Go) } effect Go() { focus(123); } } }").unwrap_err();
+        assert!(bad_focus.message.contains("'focus' expects String"), "{}", bad_focus.message);
     }
 }

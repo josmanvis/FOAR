@@ -145,6 +145,18 @@ pub fn check(el: &Element) -> Vec<Problem> {
                 if el.has("placeholder") { ": a placeholder disappears as you type and isn't a label" } else { "" }
             ),
         )),
+        "Heading" => {
+            if let Some(lvl_str) = el.lit("level") {
+                if let Ok(lvl) = lvl_str.parse::<i64>() {
+                    if !(1..=6).contains(&lvl) {
+                        out.push((
+                            "level".into(),
+                            format!("Heading level {} isn't valid: use 1 through 6 (<h1>–<h6>, WCAG 1.3.1)", lvl),
+                        ));
+                    }
+                }
+            }
+        }
         "Button" | "Link" => {
             if let Some(t) = &el.text {
                 let readable = t.chars().any(|c| c.is_alphanumeric());
@@ -194,5 +206,9 @@ mod tests {
         assert_eq!(err(&view(r#"Text("x", role: "doc-chapter")"#)), "(compiled)");
         assert!(err(&view(r#"Dialog(open: true) { Text("x") } -> on_close(Go)"#)).contains("Dialog needs `label:`"));
         assert!(err(&view(r#"Dialog(open: true, label: "Rename") { Text("x") }"#)).contains("Dialog needs `-> on_close(Effect)`"));
+        assert_eq!(err(&view(r#"Heading(1, "Title")"#)), "(compiled)");
+        assert_eq!(err(&view(r#"Heading(level: 3, "Sub")"#)), "(compiled)");
+        assert!(err(&view(r#"Heading(7, "Bad")"#)).contains("Heading level 7"));
+        assert!(err(&view(r#"Heading(level: 0, "Bad")"#)).contains("Heading level 0"));
     }
 }

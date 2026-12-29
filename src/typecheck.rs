@@ -128,7 +128,7 @@ struct Env<'a> {
 
 const BUILTIN_ATTR_PROPS: &[&str] = &[
     "key", "label", "role", "aria", "data", "title", "tab_index", "drag", "drag_text",
-    "class", "id", "slot", "disabled", "min", "max", "step", "client",
+    "class", "id", "slot", "disabled", "min", "max", "step", "client", "enter", "exit", "level",
 ];
 
 fn err_at(src: &str, at: usize, message: String) -> CompileError {
@@ -1501,6 +1501,32 @@ impl<'a> Checker<'a> {
                     return self.err(at, format!("'{}' expects String, got {}", name, t));
                 }
                 return Ok(Ty::Void);
+            }
+            "announce" => {
+                if args.is_empty() || args.len() > 2 {
+                    return self.err(at, format!("'announce' expects 1 or 2 arguments (message: String, politeness?: String), got {}", args.len()));
+                }
+                let t = self.check_expr(&args[0], Some(&Ty::String))?;
+                if !is_assignable(&Ty::String, &t) {
+                    return self.err(at, format!("'announce' message expects String, got {}", t));
+                }
+                if let Some(p) = args.get(1) {
+                    let pt = self.check_expr(p, Some(&Ty::String))?;
+                    if !is_assignable(&Ty::String, &pt) {
+                        return self.err(at, format!("'announce' politeness expects String, got {}", pt));
+                    }
+                }
+                return Ok(Ty::Void);
+            }
+            "focus" => {
+                if args.len() != 1 {
+                    return self.err(at, format!("'focus' expects 1 argument (id_or_selector: String), got {}", args.len()));
+                }
+                let t = self.check_expr(&args[0], Some(&Ty::String))?;
+                if !is_assignable(&Ty::String, &t) {
+                    return self.err(at, format!("'focus' expects String, got {}", t));
+                }
+                return Ok(Ty::Bool);
             }
             "t" | "t_key" => {
                 if let Some(a0) = args.first() {

@@ -129,6 +129,7 @@ export function createLanguageService() {
     for (const l of localsAt(f, r, offset)) items.push({ label: l, kind: 'variable', detail: 'list item', insert: l, sort: '0' });
     items.push({ label: 't', kind: 'function', detail: 't(key, params)', doc: 'Translated string from the locale catalogs.', insert: 't("${1:key}")' });
     items.push({ label: 'announce', kind: 'function', detail: 'announce(message, politeness)', doc: 'Say something to screen-reader users (a live region): `announce("Saved")`, or `announce("Failed", "assertive")` to interrupt.', insert: 'announce("${1:Saved}")' });
+    items.push({ label: 'focus', kind: 'function', detail: 'focus(id_or_selector)', doc: 'Move keyboard focus to an element by `id`, `Host` name, or CSS selector: `focus("#main-content")`.', insert: 'focus("${1:#main}")' });
     for (const k of ['true', 'false']) items.push({ label: k, kind: 'keyword', insert: k, sort: '9' });
     return items;
   }

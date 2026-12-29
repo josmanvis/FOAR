@@ -1988,3 +1988,141 @@ test('untrusted data: RichText HTML is sanitized, Link/Image/Video URLs cannot r
   assert.doesNotMatch(html, /onerror|javascript:/, html);
   assert.match(html, /<b>bold<\/b>/);
 });
+
+test('AOT JS module lexical scoping: view `let t` and props shadow built-in externs (`t`, `route`) identically to JSON mode', async () => {
+  const src = `
+    view App {
+      store rec: any = { key: "FORUM-42", title: "Lexical scope works" };
+      state Ready {
+        render {
+          TicketCard(item: rec)
+        }
+      }
+    }
+    view TicketCard(item: any) {
+      let t = item;
+      state Ready {
+        render {
+          Heading(1, t.key)
+          Text(t.title)
+        }
+      }
+    }
+  `;
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'foar-scope-'));
+  const foarFile = path.join(tmpDir, 'app.foar');
+  const modFile = path.join(tmpDir, 'app.mjs');
+  fs.writeFileSync(foarFile, src);
+  const runtimePath = RUNTIME_URL;
+  execFileSync(BIN, ['build', foarFile, '--format', 'js', '--runtime', runtimePath, '-o', modFile]);
+  try {
+    const mod = await import(`${modFile}?t=${Date.now()}`);
+    const { container } = makeDom();
+    const rt = mod.mount(container, {});
+    assert.equal(container.querySelector('h1')?.textContent, 'FORUM-42');
+    assert.equal(container.querySelector('.f4-text')?.textContent, 'Lexical scope works');
+    rt.destroy();
+    const ssr = mod.renderToString({});
+    assert.match(ssr.html, /<h1[^>]*>FORUM-42<\/h1>/);
+    assert.match(ssr.html, /Lexical scope works/);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('batteries-included a11y & UX: Heading, focus(), WAI-ARIA tablist/radiogroup arrows, input-safe on_key, and WAAPI motion', async () => {
+  const src = `
+    view App {
+      store tab: String = "a";
+      store slashes: i32 = 0;
+      store shortcuts: i32 = 0;
+      animate Ready -> Second { enter: fade-up; duration: 150ms; }
+      state Ready {
+        on_key("/") { slashes += 1; focus("#search-box"); }
+        on_key("Mod+K") { shortcuts += 1; }
+        render {
+          Heading(1, "Workspace")
+          Heading(level: 3, "Tabs")
+          Input(id: "search-box", value: "", label: "Search")
+          Row(role: "tablist", label: "Demo tabs") {
+            Row(id: "t1", role: "tab", tab_index: 0, aria: { selected: tab == "a" }) { Text("Alpha") } -> on_click(PickA)
+            Row(id: "t2", role: "tab", tab_index: -1, aria: { selected: tab == "b" }) { Text("Beta") } -> on_click(PickB)
+            Row(id: "t3", role: "tab", tab_index: -1, aria: { selected: tab == "c" }) { Text("Gamma") } -> on_click(PickC)
+          }
+          Row(role: "radiogroup", label: "Choices") {
+            Row(id: "r1", role: "radio", tab_index: 0, aria: { checked: true }) { Text("One") } -> on_click(PickA)
+            Row(id: "r2", role: "radio", tab_index: -1, aria: { checked: false }) { Text("Two") } -> on_click(PickB)
+          }
+          Button("Next state") -> on_click(GoSecond)
+          Text(id: "counts", "{slashes}:{shortcuts}")
+        }
+        effect PickA() { tab = "a"; }
+        effect PickB() { tab = "b"; }
+        effect PickC() { tab = "c"; }
+        effect GoSecond() { transition Second; }
+      }
+      state Second {
+        render {
+          Column(id: "sec", enter: "scale") {
+            Heading(2, "Second State")
+          }
+        }
+      }
+    }
+  `;
+  const ast = parseFoar(src);
+  const { window, document, container } = makeDom();
+  const animCalls = [];
+  window.HTMLElement.prototype.animate = function (frames, opts) {
+    animCalls.push({ id: this.id, frames, opts });
+    return { onfinish: null, oncancel: null };
+  };
+  const rt = createFoarRuntime(ast, container, {});
+  assert.equal(container.querySelector('h1')?.textContent, 'Workspace');
+  assert.equal(container.querySelector('h3')?.textContent, 'Tabs');
+
+  // WAI-ARIA tablist ArrowRight / End / Home roving focus
+  const t1 = document.getElementById('t1');
+  const t2 = document.getElementById('t2');
+  const t3 = document.getElementById('t3');
+  t1.focus();
+  t1.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, t2);
+  t2.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, t3);
+  t3.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Home', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, t1);
+
+  // WAI-ARIA radiogroup ArrowDown roving focus
+  const r1 = document.getElementById('r1');
+  const r2 = document.getElementById('r2');
+  r1.focus();
+  r1.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true, cancelable: true }));
+  assert.equal(document.activeElement, r2);
+
+  // Input-safe on_key("/") vs Mod+K + focus() built-in
+  const search = document.getElementById('search-box');
+  search.focus();
+  search.dispatchEvent(new window.KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(document.getElementById('counts').textContent, '0:0', 'unmodified / must not steal input typing');
+
+  search.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'k', metaKey: true, bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(document.getElementById('counts').textContent, '0:1', 'Mod+K still works inside input');
+
+  t1.focus();
+  t1.dispatchEvent(new window.KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true }));
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(document.getElementById('counts').textContent, '1:1', 'unmodified / fires outside input');
+  assert.equal(document.activeElement, search, 'focus("#search-box") moved focus to the search input');
+
+  // State-edge animation + element enter motion
+  animCalls.length = 0;
+  fire(window, container.querySelector('.f4-button'), 'click');
+  await new Promise((r) => setTimeout(r, 15));
+  assert.equal(container.querySelector('h2')?.textContent, 'Second State');
+  assert.ok(animCalls.some((c) => c.id === 'sec' && c.opts.duration === 150), `expected state-edge WAAPI animate call: ${JSON.stringify(animCalls)}`);
+
+  rt.destroy();
+});

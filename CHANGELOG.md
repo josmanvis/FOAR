@@ -4,6 +4,27 @@ All notable changes to FOAR are documented in this file.
 
 ## Unreleased
 
+## [0.5.0] — 2026-12-29
+
+### Motion & Styling
+- **State-edge transitions (`animate From -> To { … }`)**: declarative Web Animations API motion between states (`enter:`, `exit:`, `duration:`, `easing:` including `spring` and `snappy`, `crossfade;`, and `*` wildcards). State names are verified at compile time with suggestions; honors `prefers-reduced-motion` automatically.
+- **Element mount/unmount motion (`enter:` / `exit:`)**: every element accepts built-in motion presets (`"fade"`, `"fade-up"`, `"fade-down"`, `"scale"`, `"slide-left"`, `"slide-right"`) or custom `{ preset, duration, easing }` objects.
+- **CSS pseudo-elements**: `@before`, `@after`, `@placeholder`, `@backdrop`, `@selection`, `@marker`, `@first-line`, and `@first-letter` compile to standard `::…` selectors inside `.style({ … })` blocks.
+- **Zero-specificity base polish**: base rules for `Row`, `Column`, `List` (`display: contents` when unlabelled), `Heading`, `Button` micro-transitions/disabled states, `Dialog` open/backdrop keyframes, and `Spinner` ring use `:where(…)` so any app style wins cleanly.
+
+### Accessibility & UX
+- **`Heading(1..6, "Title")` element**: renders semantic `<h1>`–`<h6>` across client DOM and SSR; levels outside `1..6` are compile errors (WCAG 1.3.1).
+- **`focus(id_or_selector)` built-in**: moves keyboard focus programmatically from effects by `id`, `Host` name, or CSS selector, adding `tabindex="-1"` on landmarks when needed (type-checked; `announce` arguments are now type-checked too).
+- **WAI-ARIA 1.2 composite keyboard navigation**: arrow keys, `Home`, and `End` automatically move focus inside `tablist`, `radiogroup`, `menu`/`menubar`, and `listbox` containers.
+- **`Dialog` UX**: clicking the backdrop triggers `on_close`; closing or unmounting restores focus to the opener; an outer view's `Escape` hotkey no longer steals close events from an open modal `<dialog>`.
+- **Input-safe `on_key` shortcuts**: unmodified shortcuts (such as `on_key("/")`) do not fire while typing inside inputs, textareas, selects, or `contenteditable` editors; modified combos (`Mod+K`, `Ctrl+…`, `Alt+…`) and `Escape` still work.
+- **`Image` `loading:` / `decoding:` props** and proper `autofocus` attribute + property reflection.
+
+### Fixed
+- **AOT JS lexical scoping**: view `let` bindings and props now shadow built-in externs (`t`, `route`, …) with identical `local > view var > global` precedence across both `--format js` modules and JSON/SSR runtimes.
+- **`if` / `while` transpilation**: Rust-style conditions starting with a parenthesized sub-expression (e.g. `if (a ?? "") == "x" && ok {`) now wrap cleanly into valid JS without breaking on strings or multi-byte UTF-8 characters.
+- **`foar build --format js`**: refreshes an existing managed `foar-runtime.js` alongside the output bundle so upgrades don't leave a stale runtime copy behind.
+
 ## [0.4.2] — 2026-11-20
 
 ### Security

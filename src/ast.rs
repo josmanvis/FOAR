@@ -149,6 +149,20 @@ pub struct DynBinding {
 }
 
 #[derive(Serialize, Debug, Clone)]
+pub struct StateAnim {
+    pub from: String,
+    pub to: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enter: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub easing: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone)]
 pub struct ViewDecl {
     #[serde(rename = "type")]
     pub kind: &'static str,
@@ -161,6 +175,8 @@ pub struct ViewDecl {
     pub stores: Vec<Store>,
     pub derived: Vec<Derived>,
     pub style: Option<Style>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub animations: Vec<StateAnim>,
     #[serde(rename = "onUnmount", skip_serializing_if = "Option::is_none")]
     pub on_unmount: Option<EffectBody>,
     pub states: Vec<StateDecl>,
