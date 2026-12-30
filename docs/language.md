@@ -803,7 +803,19 @@ playground; use the generated module whenever a strict CSP is required.
   host state never shows a stale value. Declare it (`extern fn fmt_date(t:
   i64) -> String;`) to say it's pure, same arguments, same result: the view
   then keeps the fine-grained updates, and the calls are type-checked.
-- A transition replaces only that view's subtree; `If`/`Match` swap DOM only
-  when the branch or arm changes; `List` reconciles by key.
+- A transition replaces only that view's subtree; wrapperless `If`/`Match`/`Slot`/`Catch`/`Router`/plain `List`/unstyled sub-views render directly into their parent via comment-anchor ranges with zero wrapper `<div>`s; `List` reconciles by key and `VirtualList` windows large datasets.
 - Effects in one tick are batched into one update (a microtask).
-- One delegated listener per event type on the mount element.
+- One delegated listener per event type on the mount element (with automatic deduplication across nested Portals).
+
+## FOAR 1.0 Additions
+
+- **Typed state payloads**: declare `state Ready(user: User, score: i32) { … }` and transition with `transition Ready(u, 42);` (arity and types verified at compile time).
+- **Structured `spawn` concurrency**: `spawn api_call(arg) { Ok(val) => …, Err(err) => … }` auto-cancels stale completions when leaving the state or unmounting.
+- **Parallel regions**: `region Audio { initial state Muted { effect Toggle() { transition Live; } } state Live { … } }` composes independent sub-state machines (`Audio.state`, `-> on_click(Audio.Toggle)`, `transition Audio.Muted;`).
+- **Reactive subscriptions**: `on_interval(ms) { … }` and `subscribe src { msg => … }` inside states or contexts, automatically cleaned up on state exit or destroy.
+- **Effect arguments & inline handlers**: `-> on_click(Pick(item.id, 10))` and `-> on_click(|e| …)`.
+- **Scoped named imports**: `import { Card, Badge as Chip } from "./ui"` (validated against exported symbols).
+- **State-level `a11y { … }`**: declare `role`, `modal`, `label`, `announce`, `live`, `busy`, `focus: #ref`, `restore_focus`, and `escape` directly on a state, paired with `#ref_name` element refs (`app.getRef(name)`) and compile-time WCAG lints (`E301`/`E302`, `W302`–`W305`).
+- **Shared-element `.morph(id)` FLIP transitions** and reduced-motion fallbacks (`animate A -> B { enter: scale; reduced: fade; }`).
+- **Full HTML5, Table, Inline SVG & `VirtualList`**: `Button` with nested children & `type:`, `Input(type:)` + HTML5 attrs, `Svg { Path Circle Rect Line Polyline Polygon G Defs Use SvgText }`, `Audio`, `Video(src_object:)`, `Iframe`, `Span`, `P`, `Ul`, `Ol`, `Li`, `Label`, `Code`, `Pre`, `Header`, `Nav`, `Main`, `Aside`, `Footer`, `Section`, `Article`, `Details`, `Summary`, `Table`/`Thead`/`Tbody`/`Tfoot`/`Tr`/`Th`/`Td`, `El(tag:, attrs:)`, universal `attrs: { … }`, and `VirtualList(items, item_height:, height:, overscan:)`.
+- **Inline tests**: `test "description" { let app = mount(); app.click("Go"); assert_state(app, "Done"); }` executed with `foar test`.

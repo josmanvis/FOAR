@@ -13,17 +13,23 @@
 </p>
 
 FOAR is a language for user interfaces. Every component declares its
-**states**, what each state shows, and which events it handles. **Shared
-reactive `context`**, pure typed **`fn`** functions, **tagged-union enums with
-payloads**, generic `data<T>` / `enum<T>` / `view<T>`, **exhaustive `match`**,
-a **static type checker** (including typed `extern fn`), **Slots**, **Portals**,
-**error boundaries (`Catch`/`Fallback`)**, **state-scoped `on_key` hotkeys**,
-typed async **`on_exit(res)` / `on_error(err)`**, native **`Form`/`Select`/`Slider`/`Progress`**,
-a built-in **router**, **streaming & async zero-DOM SSR + zero-recreation full
-& partial-islands hydration (`Island`/`hydrateIslands`)**, `foar.toml` +
-SHA-256 `foar.lock` **packages**, a **Rust LSP server**, **CLI formatter (`foar fmt`)**,
-**Vite HMR plugin**, and **VS Code extension** ship in one **Rust compiler**
-(native + WebAssembly) targeting a 23 KB retained-DOM runtime with no virtual DOM.
+**states**, what each state shows, and which events it handles. **Compile-time
+FSM graph verification (`foar graph`)**, **typed state payloads**, **structured
+`spawn` concurrency**, **parallel `region` state machines**, first-class
+**`on_interval` / `subscribe`**, **shared reactive `context`**, pure typed
+**`fn`** functions, **tagged-union enums with payloads**, generic `data<T>` /
+`enum<T>` / `view<T>`, **exhaustive `match`**, a **static type checker**
+(including typed `extern async fn`), **wrapperless DOM** with full HTML5/Table/SVG
+& **`VirtualList`**, **Slots**, reactive **Portals**, **error boundaries
+(`Catch`/`Fallback`)**, state-level **`a11y { … }`** & **`on_key`** hotkeys,
+`.morph(id)` FLIP transitions, a built-in **router**, **streaming & async
+zero-DOM SSR + zero-recreation full & partial-islands hydration**, multi-target
+builds (**JS**, **Web Components**, **React**, **Canvas 2D**, **TypeScript
+`.d.ts` `typegen`**), **`foar test`**, `foar.toml` + SHA-256 `foar.lock`
+**packages**, a **Rust LSP server**, **CLI formatter (`foar fmt`)**, **Vite HMR
++ source-map plugin**, and **VS Code / Zed / Vim / Tree-sitter** editor support
+ship in one **Rust compiler** (native + 228 KB WebAssembly) targeting a 34 KB
+retained-DOM runtime with no virtual DOM.
 
 ```rust
 enum Status { Draft, Review, Published }
@@ -145,7 +151,7 @@ foar dev                       # http://localhost:5173, reloads on save
 foar build                     # dist/: index.html, app.js, foar-runtime.js
 ```
 
-Other commands: `foar check app.foar`, `foar fmt`, `foar build app.foar --format js -o dist/app.js`
+Other commands: `foar check --strict app.foar`, `foar graph app.foar`, `foar test app.foar`, `foar typegen app.foar -o app.d.ts`, `foar fmt`, `foar build app.foar --format js|webcomponent|react --sourcemap -o dist/app.js`, `foar build app.foar --target canvas`
 (see [Tooling](docs/tooling.md)).
 
 ```js
@@ -177,11 +183,11 @@ pnpm install && pnpm dev       # site + playground on http://localhost:3000
 ## Repository
 
 ```
-src/                 the Rust compiler (lexer, parser, match/enums, typecheck, CSS, imports/lockfile, i18n, LSP, CLI, WASM)
-web/foar-runtime.js  the DOM + SSR + streaming + islands runtime (one module, ~23 KB gzipped as served, zero dependencies)
-web/foar-compiler.js runs the compiler in the browser (WASM)
-integrations/        Vite plugin with state-preserving HMR (vite-plugin-foar.js)
-editors/vscode/      VS Code extension + TextMate grammar launching `foar lsp`
+src/                 the Rust compiler (lexer, parser, zero-regex transpile, match/enums, typecheck, FSM verifier, WCAG a11y, CSS dedup, codegen, typegen, test runner, LSP, CLI, WASM)
+web/foar-runtime.js  the DOM + SSR + streaming + islands runtime (one module, ~34 KB gzipped as served, zero dependencies)
+web/foar-compiler.js runs the compiler in the browser (228 KB gzipped WASM)
+integrations/        Vite plugin with Source Map v3 & state+context preserving HMR (vite-plugin-foar.js)
+editors/             VS Code extension, Zed extension, Vim syntax, Tree-sitter grammar & install-all.sh
 web/playground/      the browser IDE: workbench/, language/, and full-viewport app runner (app.html)
 web/index.html       the website's landing page; docs/ are rendered into it
 examples/            example projects, one folder each

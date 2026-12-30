@@ -124,11 +124,12 @@ test('keyed reorder moves existing nodes instead of recreating them', async () =
     }`;
   const { window, container } = makeDom();
   const rt = createFoarRuntime(parseFoar(src), container, {});
-  const before = q(container, '.f4-list .f4-text');
+  const before = q(container, '.f4-text');
   assert.deepEqual(before.map((e) => e.textContent), ['1', '2', '3']);
+  assert.equal(q(container, '.f4-list').length, 0, 'plain List is wrapperless');
   fire(window, q(container, '.f4-button')[0], 'click');
   await tick();
-  const after = q(container, '.f4-list .f4-text');
+  const after = q(container, '.f4-text');
   assert.deepEqual(after.map((e) => e.textContent), ['3', '2', '1']);
   assert.equal(after[0], before[2]);
   assert.equal(after[2], before[0]);
@@ -274,7 +275,7 @@ test('externs: host functions callable from store init, expressions and effects'
   assert.equal(q(container, '.f4-list-empty')[0].textContent, 'Nothing selected');
   fire(window, q(container, '.f4-button')[0], 'click');
   await tick();
-  assert.equal(q(container, '.f4-list .f4-text')[0].textContent, 'HI!');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'HI!');
   assert.equal(q(container, '.f4-list-empty').filter((e) => e.isConnected).length, 0);
   const ta = q(container, '.f4-textarea')[0];
   assert.equal(ta.value, 'hi');
@@ -283,7 +284,7 @@ test('externs: host functions callable from store init, expressions and effects'
   fire(window, ta, 'input');
   await tick();
   assert.equal(q(container, '.f4-textarea')[0], ta, 'textarea must not be recreated');
-  assert.equal(q(container, '.f4-list .f4-text')[0].textContent, 'YO\nTHERE!');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'YO\nTHERE!');
   assert.deepEqual(saved, [[{ id: 'a', text: 'yo\nthere' }]]);
   rt.destroy();
 });
@@ -321,12 +322,13 @@ test('If, RichText, Image, context menu, blur, title, innermost handler wins', a
   const snap = () => rt.getSnapshot().find((s) => s.key === 'root').stores;
   const btn = q(container, '.f4-button')[0];
   assert.equal(btn.title, 'Toggle panel');
-  assert.equal(q(container, '.f4-if')[0].childNodes.length, 0);
+  assert.equal(q(container, '.f4-if').length, 0, 'If is wrapperless');
+  assert.equal(q(container, '.f4-text').filter((e) => e.textContent === 'panel').length, 0);
   assert.equal(q(container, '.f4-text').at(-1).textContent, 'none', '`a || b || open` must not become a closure');
 
   fire(window, btn, 'click'); await tick();
   assert.deepEqual(snap().log, ['toggle'], 'button click must not bubble to the row handler');
-  assert.equal(q(container, '.f4-if .f4-text')[0].textContent, 'panel');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'panel');
   assert.equal(rt.getSnapshot().length, 2, 'child view mounted inside If');
   assert.equal(q(container, '.f4-text').at(-1).textContent, 'any');
 
@@ -339,7 +341,7 @@ test('If, RichText, Image, context menu, blur, title, innermost handler wins', a
   assert.equal(q(container, '.f4-richtext')[0], rte, 'editor kept');
 
   fire(window, btn, 'click'); await tick();
-  assert.equal(q(container, '.f4-if')[0].childNodes.length, 0, 'If unmounts');
+  assert.equal(q(container, '.f4-text').filter((e) => e.textContent === 'panel').length, 0, 'If unmounts');
   assert.equal(rt.getSnapshot().length, 1, 'child instance disposed');
   assert.equal(rte.contentEditable, 'true');
 
@@ -696,13 +698,13 @@ test('router: Route matching, Link navigation, aria-current, param updates, and 
   assert.deepEqual(rt.getRoute().params, { id: '42' });
   assert.equal(links[0].getAttribute('aria-current'), null);
   assert.equal(links[1].getAttribute('aria-current'), 'page');
-  const orderText = container.querySelector('.f4-view-OrderPage .f4-text');
+  const orderText = q(container, '.f4-text').find((e) => e.textContent.startsWith('Order #'));
   assert.equal(orderText.textContent, 'Order #42 (0)');
 
   // Navigating to another order reuses the mounted Route and updates params in place
   links[2].click();
   await tick();
-  assert.equal(container.querySelector('.f4-view-OrderPage .f4-text'), orderText, 'same Route kept mounted');
+  assert.equal(q(container, '.f4-text').find((e) => e.textContent.startsWith('Order #')), orderText, 'same Route kept mounted');
   assert.equal(orderText.textContent, 'Order #99 (0)');
 
   // Effect calling navigate("/nope?from=btn") hits wildcard Route("*")
@@ -710,7 +712,8 @@ test('router: Route matching, Link navigation, aria-current, param updates, and 
   await tick();
   assert.equal(rt.getRoute().path, '/nope');
   assert.deepEqual(rt.getRoute().query, { from: 'btn' });
-  assert.equal(container.querySelector('.f4-router .f4-text').textContent, '404: /nope');
+  assert.equal(q(container, '.f4-router').length, 0, 'Router is wrapperless');
+  assert.equal(q(container, '.f4-text').find((e) => e.textContent.startsWith('404:')).textContent, '404: /nope');
   assert.equal(rt.getSnapshot().length, 1, 'unmounted OrderPage disposed cleanly');
   rt.destroy();
 });
@@ -739,7 +742,7 @@ test('SSR renderToString (zero DOM) + zero-recreation client hydrate()', async (
   document.head.innerHTML = ssr.head;
   container.innerHTML = ssr.html;
 
-  const ssrTextNode = container.querySelector('.f4-view-OrderPage .f4-text');
+  const ssrTextNode = q(container, '.f4-text').find((e) => e.textContent.startsWith('Order #'));
   const ssrPingBtn = [...container.querySelectorAll('button')].find((b) => b.textContent === 'Ping');
   const ssrHomeLink = container.querySelector('a.f4-link');
   assert.ok(ssrTextNode && ssrPingBtn && ssrHomeLink);
@@ -758,7 +761,7 @@ test('SSR renderToString (zero DOM) + zero-recreation client hydrate()', async (
   }
 
   assert.equal(createdDuringHydrate, 0, `expected 0 DOM elements created during hydrate, got ${createdDuringHydrate}`);
-  assert.equal(container.querySelector('.f4-view-OrderPage .f4-text'), ssrTextNode, 'adopted exact text node');
+  assert.equal(q(container, '.f4-text').find((e) => e.textContent.startsWith('Order #')), ssrTextNode, 'adopted exact text node');
   assert.equal([...container.querySelectorAll('button')].find((b) => b.textContent === 'Ping'), ssrPingBtn, 'adopted exact button');
   assert.equal(container.querySelector('a.f4-link'), ssrHomeLink, 'adopted exact link');
 
@@ -770,7 +773,7 @@ test('SSR renderToString (zero DOM) + zero-recreation client hydrate()', async (
   ssrHomeLink.click();
   await tick();
   assert.equal(rt.getRoute().path, '/');
-  assert.equal(container.querySelector('.f4-router .f4-text').textContent, 'Welcome home');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'Welcome home');
   rt.destroy();
 });
 
@@ -1569,7 +1572,8 @@ view App {
 `;
   const { container } = makeDom();
   const app = createFoarRuntime(parseFoar(src), container, {});
-  const listEl = container.querySelector('.f4-list');
+  const listEl = container.querySelector('.f4-column');
+  assert.equal(container.querySelector('.f4-list'), null, 'plain List is wrapperless');
   let moveCalls = 0;
   listEl.moveBefore = (node, ref) => {
     moveCalls++;
@@ -2125,4 +2129,366 @@ test('batteries-included a11y & UX: Heading, focus(), WAI-ARIA tablist/radiogrou
   assert.ok(animCalls.some((c) => c.id === 'sec' && c.opts.duration === 150), `expected state-edge WAAPI animate call: ${JSON.stringify(animCalls)}`);
 
   rt.destroy();
+});
+
+test('v1.0 DOM elements: Button children+type, inline Svg, semantic HTML5/Table/El/attrs, Input type+secure, Select+List, data:""', async () => {
+  const src = `
+    view App {
+      store hidden_pw: bool = false;
+      store opts: Vec<any> = [{ id: "a", label: "Alpha" }, { id: "b", label: "Beta" }];
+      store empty_items: Vec<String> = [];
+      store picked: String = "a";
+      store clicks: i32 = 0;
+      state Ready {
+        render {
+          Header {
+            Nav(label: "Main") {
+              Ul {
+                Li { Span("Home") }
+              }
+            }
+          }
+          Main {
+            Form {
+              Label("Email", for: "email-in")
+              Input(id: "email-in", type: "email", value: "", required: true, autocomplete: "email", label: "Email")
+              Input(id: "pw-in", value: "sec", secure: hidden_pw, label: "Password")
+              Select(id: "sel", value: picked, label: "Choice") {
+                List(opts) { o => Option(value: o.id, o.label) }
+              }
+              Button(type: "submit", label: "Send") {
+                Svg(view_box: "0 0 24 24", width: 16, height: 16, aria: { hidden: true }) {
+                  Path(d: "M0 0 L24 24", stroke: "currentColor", stroke_width: 2)
+                  Circle(cx: 12, cy: 12, r: 4)
+                }
+                Span("Send Now")
+              } -> on_click(FlipPw)
+            }
+            Table {
+              Thead { Tr { Th("Col", scope: "col") } }
+              Tbody { Tr { Td("Val", colspan: 1) } }
+            }
+            El(tag: "kbd", attrs: { title: "Shortcut", "data-key": "k" }) { Span("K") }
+            Row(id: "non-inter", interactive: false, data: { active: "" }) {
+              Text("Click row")
+            } -> on_click(Hit)
+            List(empty_items) { x => Text(x) }
+            Iframe(src: "https://example.com", title: "Preview", sandbox: "allow-scripts")
+          }
+        }
+        effect FlipPw() { hidden_pw = !hidden_pw; }
+        effect Hit() { clicks += 1; }
+      }
+    }
+  `;
+  const ast = parseFoar(src);
+  const { window, document, container } = makeDom();
+  const rt = createFoarRuntime(ast, container, {});
+  assert.ok(container.querySelector('header nav ul li span')?.textContent === 'Home');
+  const btn = container.querySelector('button[type="submit"]');
+  assert.ok(btn, 'Button supports type="submit"');
+  assert.equal(btn.querySelector('svg path')?.getAttribute('d'), 'M0 0 L24 24');
+  assert.equal(btn.querySelector('svg circle')?.getAttribute('r'), '4');
+  assert.equal(btn.querySelector('span')?.textContent, 'Send Now');
+
+  const emailIn = document.getElementById('email-in');
+  assert.equal(emailIn.type, 'email');
+  assert.equal(emailIn.required, true);
+  assert.equal(emailIn.getAttribute('autocomplete'), 'email');
+
+  const pwIn = document.getElementById('pw-in');
+  assert.equal(pwIn.type, 'text', 'secure: false must NOT become type="password"');
+  fire(window, btn, 'click');
+  await tick();
+  assert.equal(pwIn.type, 'password', 'secure: true toggles reactively to type="password"');
+
+  const sel = document.getElementById('sel');
+  assert.equal(sel.querySelectorAll('option').length, 2);
+  assert.equal(sel.querySelector('.f4-list'), null, 'no wrapper <div> inside <select>');
+
+  assert.equal(container.querySelector('table thead tr th')?.textContent, 'Col');
+  assert.equal(container.querySelector('table tbody tr td')?.textContent, 'Val');
+  const kbd = container.querySelector('kbd');
+  assert.equal(kbd?.getAttribute('data-key'), 'k');
+  assert.equal(kbd?.textContent, 'K');
+  const nonInter = document.getElementById('non-inter');
+  assert.equal(nonInter.getAttribute('role'), null, 'interactive: false suppresses role="button"');
+  assert.equal(nonInter.getAttribute('data-active'), '', 'data: { active: "" } keeps empty string attr');
+  assert.equal(container.querySelector('.f4-list-empty'), null, 'List without empty: renders nothing when empty');
+  assert.equal(container.querySelector('iframe')?.getAttribute('title'), 'Preview');
+
+  const ssr = renderToString(ast);
+  assert.ok(ssr.html.includes('<header') && ssr.html.includes('type="submit"') && ssr.html.includes('<path') && ssr.html.includes('<kbd'));
+  assert.ok(!ssr.html.includes('No matching items.'), 'SSR empty List without empty: omits default text');
+  rt.destroy();
+});
+
+test('VirtualList renders only visible window of 1000 rows and updates on scroll', async () => {
+  const src = `
+    view App {
+      store items: Vec<any> = make_items();
+      state S {
+        render {
+          VirtualList(items, item_height: 40, height: 200, overscan: 2) { it =>
+            Text(it.label)
+          }
+        }
+      }
+    }
+  `;
+  const { window, container } = makeDom();
+  const items = Array.from({ length: 1000 }, (_, i) => ({ id: i, label: `Row ${i}` }));
+  const rt = createFoarRuntime(parseFoar(src), container, { bindings: { make_items: () => items } });
+  const vl = container.querySelector('.f4-virtual-list');
+  const initialCount = vl.querySelectorAll('.f4-virtual-row').length;
+  assert.ok(initialCount > 0 && initialCount < 25, `expected small visible window, got ${initialCount}`);
+  assert.ok(vl.textContent.includes('Row 0'));
+  assert.ok(!vl.textContent.includes('Row 500'));
+
+  vl.scrollTop = 20000;
+  vl.dispatchEvent(new window.Event('scroll'));
+  assert.ok(vl.textContent.includes('Row 500'), 'scrolled window mounts Row 500');
+  assert.ok(!vl.textContent.includes('Row 0'), 'unmounted offscreen Row 0');
+  rt.destroy();
+});
+
+test('effect arguments -> on_click(Pick(item.id, 10)) and inline closure handlers', async () => {
+  const src = `
+    view App {
+      store items: Vec<any> = [{ id: "x1", name: "First" }, { id: "x2", name: "Second" }];
+      store chosen: String = "";
+      store bonus: i32 = 0;
+      state S {
+        render {
+          List(items) { it =>
+            Button(it.name) -> on_click(Pick(it.id, 10))
+          }
+          Button("Inline") -> on_click(|e| ping(e.type))
+          Text("{chosen}:{bonus}")
+        }
+        effect Pick(id: String, amt: i32) {
+          chosen = id;
+          bonus += amt;
+        }
+      }
+    }
+  `;
+  let pinged = null;
+  const { window, container } = makeDom();
+  const rt = createFoarRuntime(parseFoar(src), container, { bindings: { ping: (t) => { pinged = t; } } });
+  const btns = q(container, '.f4-button');
+  fire(window, btns[1], 'click');
+  await tick();
+  assert.equal(q(container, '.f4-text')[0].textContent, 'x2:10');
+  fire(window, btns[2], 'click');
+  await tick();
+  assert.equal(pinged, 'click');
+  rt.destroy();
+});
+
+test('typed state payloads + structured spawn with automatic cancellation on state exit', async () => {
+  const src = `
+    extern async fn fetch_item(id: String) -> String;
+    view Loader {
+      store log: Vec<String> = [];
+      initial state Idle {
+        render {
+          Button("FetchA") -> on_click(Go("A"))
+          Button("FetchB") -> on_click(Go("B"))
+        }
+        effect Go(id: String) {
+          transition Loading(id);
+        }
+      }
+      state Loading(req_id: String) {
+        on_enter {
+          spawn fetch_item(req_id) {
+            Ok(data) => {
+              log = [...log, "ok:" + data];
+              transition Ready(req_id, data);
+            },
+            Err(msg) => {
+              log = [...log, "err:" + msg];
+              transition Failed(msg);
+            },
+          }
+        }
+        render {
+          Text("Loading {req_id}")
+          Button("Cancel") -> on_click(Abort)
+        }
+        effect Abort() {
+          transition Idle;
+        }
+      }
+      state Ready(id: String, value: String) {
+        render { Text("Ready {id}={value}") }
+      }
+      state Failed(reason: String) {
+        render { Text("Err {reason}") }
+      }
+    }
+  `;
+  const resolvers = [];
+  const { window, container } = makeDom();
+  const rt = createFoarRuntime(parseFoar(src), container, {
+    bindings: {
+      fetch_item: (id) => new Promise((resolve, reject) => resolvers.push({ id, resolve, reject })),
+    },
+  });
+
+  fire(window, q(container, '.f4-button')[0], 'click');
+  await tick();
+  assert.equal(rt.getSnapshot()[0].state, 'Loading');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'Loading A');
+  fire(window, q(container, '.f4-button')[0], 'click');
+  await tick();
+  assert.equal(rt.getSnapshot()[0].state, 'Idle');
+
+  resolvers[0].resolve('stale-A');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rt.getSnapshot()[0].state, 'Idle', 'cancelled spawn must NOT transition');
+  assert.deepEqual(rt.getSnapshot()[0].stores.log, [], 'cancelled spawn must NOT mutate stores');
+
+  fire(window, q(container, '.f4-button')[1], 'click');
+  await tick();
+  assert.equal(rt.getSnapshot()[0].state, 'Loading');
+  resolvers[1].resolve('fresh-B');
+  await new Promise((r) => setTimeout(r, 10));
+  assert.equal(rt.getSnapshot()[0].state, 'Ready');
+  assert.equal(q(container, '.f4-text')[0].textContent, 'Ready B=fresh-B');
+  assert.deepEqual(rt.getSnapshot()[0].stores.log, ['ok:fresh-B']);
+  rt.destroy();
+});
+
+test('parallel regions, on_interval/subscribe auto-cleanup, state a11y, #ref, reactive Portal, Host onUpdate, eager context let', async () => {
+  const src = `
+    context Store {
+      store n: i32 = 2;
+      let doubled: i32 = n * 2;
+      effect Bump() { n += 1; }
+    }
+    view App {
+      use Store;
+      store ticks: i32 = 0;
+      store msgs: Vec<String> = [];
+      store seen_doubled: i32 = 0;
+      store portal_sel: String = "#p1";
+      store host_cfg: i32 = 1;
+      store portal_clicks: i32 = 0;
+
+      region Audio {
+        initial state Muted {
+          effect Toggle() { transition Live; }
+        }
+        state Live {
+          effect Toggle() { transition Muted; }
+        }
+      }
+
+      initial state Open {
+        a11y {
+          role: dialog;
+          modal: true;
+          focus: #focus_target;
+          escape: Close;
+        }
+        on_interval(15) {
+          ticks += 1;
+        }
+        subscribe "bus" { m =>
+          msgs = [...msgs, m];
+        }
+        render {
+          Input(value: "", label: "Focus me") #focus_target
+          Text("Audio:{Audio.state} Ticks:{ticks} Msgs:{msgs.len()} Seen:{seen_doubled} Portal:{portal_clicks}")
+          Button("Mic") -> on_click(Audio.Toggle)
+          Button("ReadCtx") -> on_click(ReadCtx)
+          Button("MovePortal") -> on_click(MovePortal)
+          Button("UpdateHost") -> on_click(UpdateHost)
+          Button("Close") -> on_click(Close)
+          Host(name: "chart", props: { v: host_cfg })
+          Portal(target: portal_sel) {
+            Button("InPortal") -> on_click(PortalClick)
+          }
+        }
+        effect ReadCtx() {
+          Store.Bump();
+          seen_doubled = Store.doubled;
+        }
+        effect MovePortal() { portal_sel = "#p2"; }
+        effect UpdateHost() { host_cfg += 1; }
+        effect PortalClick() { portal_clicks += 1; }
+        effect Close() {
+          transition Audio.Muted;
+          transition Closed;
+        }
+      }
+      state Closed {
+        render { Text("Closed Audio:{Audio.state} Ticks:{ticks}") }
+      }
+    }
+  `;
+  const { window, document, container } = makeDom();
+  const p1 = document.createElement('div'); p1.id = 'p1';
+  const p2 = document.createElement('div'); p2.id = 'p2';
+  container.parentNode.appendChild(p2);
+  document.body.appendChild(p1);
+  let busListener = null;
+  let unsubscribed = false;
+  const hostEvents = [];
+
+  const rt = createFoarRuntime(parseFoar(src), container, {
+    bindings: {
+      bus: (cb) => { busListener = cb; return () => { unsubscribed = true; busListener = null; }; },
+    },
+    onMount: (_el, info) => hostEvents.push(['mount', info.name, info.props?.v]),
+    onUpdate: (_el, info) => hostEvents.push(['update', info.name, info.props?.v]),
+  });
+
+  try {
+    await new Promise((r) => setTimeout(r, 40));
+    const refInput = rt.getRef('focus_target');
+    assert.ok(refInput && refInput.tagName === 'INPUT');
+    assert.equal(document.activeElement, refInput, 'state a11y focus moved to #focus_target');
+    assert.equal(container.firstElementChild.getAttribute('aria-modal'), 'true');
+    assert.ok(rt.getSnapshot()[0].stores.ticks >= 1, 'on_interval ticked');
+
+    busListener('hello');
+    await tick();
+    assert.deepEqual(rt.getSnapshot()[0].stores.msgs, ['hello']);
+
+    const btnByText = (t) => [...document.querySelectorAll('button')].find((b) => b.textContent === t);
+    fire(window, btnByText('Mic'), 'click');
+    await tick();
+    assert.ok(q(container, '.f4-text')[0].textContent.includes('Audio:Live'));
+
+    fire(window, btnByText('ReadCtx'), 'click');
+    await tick();
+    assert.equal(rt.getSnapshot()[0].stores.seen_doubled, 6, 'Store.doubled recomputed immediately after Store.Bump()');
+
+    fire(window, btnByText('UpdateHost'), 'click');
+    await tick();
+    assert.deepEqual(hostEvents, [['mount', 'chart', 1], ['update', 'chart', 2]]);
+
+    assert.ok(p1.querySelector('button')?.textContent === 'InPortal');
+    fire(window, btnByText('MovePortal'), 'click');
+    await tick();
+    assert.equal(p1.querySelector('button'), null);
+    assert.ok(p2.querySelector('button')?.textContent === 'InPortal');
+    fire(window, p2.querySelector('button'), 'click');
+    await tick();
+    assert.equal(rt.getSnapshot()[0].stores.portal_clicks, 1);
+
+    document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    await tick();
+    assert.equal(rt.getSnapshot()[0].state, 'Closed');
+    assert.equal(unsubscribed, true, 'subscribe auto-cleaned on state exit');
+    assert.ok(q(container, '.f4-text')[0].textContent.includes('Audio:Muted'));
+    const ticksAtClose = rt.getSnapshot()[0].stores.ticks;
+    await new Promise((r) => setTimeout(r, 45));
+    assert.equal(rt.getSnapshot()[0].stores.ticks, ticksAtClose, 'on_interval auto-cleaned on state exit');
+  } finally {
+    rt.destroy();
+  }
 });

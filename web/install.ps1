@@ -77,7 +77,7 @@ function Install-Foar {
     Row 'Platform' "Windows $archName"
 
     # version
-    $DefaultTag = 'v0.5.0'
+    $DefaultTag = 'v1.0.0'
     if ($Version -eq 'latest') {
         $Tag = ''
         # 1. .../releases/latest redirects to .../releases/tag/vX.Y.Z

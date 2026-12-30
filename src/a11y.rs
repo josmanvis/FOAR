@@ -1,6 +1,10 @@
 //! Accessibility checks the compiler can make from the source alone: clear
 //! WCAG 2.2 / WAI-ARIA 1.2 failures become compile errors that say how to fix
-//! them. Only literal values are checked; dynamic ones are the author's call.
+//! them, plus state-level `a11y { ... }` checks (`E301`/`E302`) and heading
+//! hierarchy (`W305`) diagnostics.
+use crate::ast::{Program, UiElement};
+use crate::diagnostics::Diagnostic;
+use std::collections::HashSet;
 
 /// WAI-ARIA 1.2 roles (plus the Graphics module). Abstract roles are in ABSTRACT_ROLES.
 const ROLES: &[&str] = &[
@@ -60,6 +64,8 @@ pub struct Element<'a> {
     pub aria_dynamic: bool,
     /// `tab_index:` when it's a number literal
     pub tab_index: Option<i64>,
+    /// true when the element has child elements (`Button { ... }`)
+    pub has_children: bool,
 }
 
 impl Element<'_> {
@@ -129,6 +135,10 @@ pub fn check(el: &Element) -> Vec<Problem> {
             String::new(),
             "Image needs `alt:`: say what it shows, or `alt: \"\"` if it's only decoration (WCAG 1.1.1)".into(),
         )),
+        "Iframe" if !el.has("title") && !el.named_ok() => out.push((
+            String::new(),
+            "Iframe needs `title:` (or `label:`) describing the embedded content (WCAG 2.4.1 / 4.1.2)".into(),
+        )),
         "Svg" | "Canvas" if !el.named_ok() => out.push((
             String::new(),
             format!("{} needs `label:` (what it shows), or `aria: {{ hidden: true }}` if it's only decoration (WCAG 1.1.1)", el.tag),
@@ -158,19 +168,126 @@ pub fn check(el: &Element) -> Vec<Problem> {
             }
         }
         "Button" | "Link" => {
-            if let Some(t) = &el.text {
-                let readable = t.chars().any(|c| c.is_alphanumeric());
-                if !readable && !el.has("title") && !el.named_ok() {
-                    out.push((
-                        String::new(),
-                        format!("\"{}\" isn't a name a screen reader can say: add `label:` (or `title:`) saying what this {} does (WCAG 4.1.2)", t.trim(), el.tag.to_lowercase()),
-                    ));
+            if !el.has_children {
+                if let Some(t) = &el.text {
+                    let readable = t.chars().any(|c| c.is_alphanumeric());
+                    if !readable && !el.has("title") && !el.named_ok() {
+                        out.push((
+                            String::new(),
+                            format!("\"{}\" isn't a name a screen reader can say: add `label:` (or `title:`) saying what this {} does (WCAG 4.1.2)", t.trim(), el.tag.to_lowercase()),
+                        ));
+                    }
                 }
             }
         }
         _ => {}
     }
     out
+}
+
+/// Program-level WCAG 2.1/2.2 checks (state-level `a11y { ... }` E301/E302 + heading hierarchy W305).
+pub fn check_program_a11y(src: &str, program: &Program) -> Vec<Diagnostic> {
+    let mut diags = Vec::new();
+    for view in &program.views {
+        for st in &view.states {
+            let mut refs = HashSet::new();
+            let mut heading_levels = Vec::new();
+            collect_state_a11y(&st.render, &mut refs, &mut heading_levels);
+
+            // W305: Heading hierarchy skip (e.g. Heading(1) -> Heading(3))
+            let mut prev_lvl: Option<i64> = None;
+            for lvl in heading_levels {
+                if let Some(prev) = prev_lvl {
+                    if lvl > prev + 1 {
+                        let off = src.find(&format!("state {}", st.name)).unwrap_or(0);
+                        diags.push(
+                            Diagnostic::warning(
+                                src,
+                                off,
+                                st.name.len(),
+                                "W305",
+                                format!("heading level skips from h{} to h{} in '{}.{}' (WCAG 1.3.1 A)", prev, lvl, view.name, st.name),
+                            )
+                            .with_hint(format!("use Heading({}, ...) instead of skipping heading levels", prev + 1)),
+                        );
+                    }
+                }
+                prev_lvl = Some(lvl);
+            }
+
+            if let Some(a11y) = &st.a11y {
+                let off = src.find(&format!("state {}", st.name)).unwrap_or(0);
+                // E302: Unknown focus target ref
+                if let Some(focus_ref) = &a11y.focus {
+                    let clean = focus_ref.trim_start_matches('#');
+                    if !refs.contains(clean) {
+                        diags.push(
+                            Diagnostic::error(
+                                src,
+                                off,
+                                st.name.len(),
+                                "E302",
+                                format!("a11y focus target '#{}' is not declared in state '{}.{}'", clean, view.name, st.name),
+                            )
+                            .with_hint(format!("add `#{} ` or `ref: \"{}\"` to an element inside state {}", clean, clean, st.name)),
+                        );
+                    }
+                }
+                // E301: Modal keyboard trap (modal: true without escape handler)
+                if a11y.modal == Some(true) && a11y.escape.is_none() {
+                    let has_escape_key = st.key_handlers.iter().any(|k| k.combo.eq_ignore_ascii_case("Escape"));
+                    if !has_escape_key {
+                        diags.push(
+                            Diagnostic::error(
+                                src,
+                                off,
+                                st.name.len(),
+                                "E301",
+                                format!("modal state '{}.{}' has no `escape:` handler or `on_key(\"Escape\")` (keyboard trap — WCAG 2.1.2 A)", view.name, st.name),
+                            )
+                            .with_hint("add `escape: Close;` inside `a11y { ... }`"),
+                        );
+                    }
+                }
+            }
+        }
+    }
+    diags
+}
+
+fn collect_state_a11y(els: &[UiElement], refs: &mut HashSet<String>, headings: &mut Vec<i64>) {
+    for el in els {
+        if let Some(r) = &el.ref_name {
+            refs.insert(r.clone());
+        }
+        if let Some(id_val) = el.named_args.get("id").and_then(|v| v.as_str()) {
+            let clean = id_val.trim().trim_matches('"');
+            if !clean.is_empty() {
+                refs.insert(clean.to_string());
+            }
+        }
+        if el.tag == "Heading" {
+            let raw = el
+                .named_args
+                .get("level")
+                .and_then(|v| v.as_str())
+                .or_else(|| el.args.first().map(|s| s.as_str()));
+            if let Some(s) = raw {
+                if let Ok(n) = s.trim().parse::<i64>() {
+                    headings.push(n);
+                }
+            }
+        }
+        collect_state_a11y(&el.children, refs, headings);
+        if let Some(ec) = &el.else_children {
+            collect_state_a11y(ec, refs, headings);
+        }
+        if let Some(arms) = &el.arms {
+            for arm in arms {
+                collect_state_a11y(&arm.children, refs, headings);
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -57,6 +57,10 @@ pub fn compile_dir(dir: &Path, entry: &str) -> Result<foar::ast::Program, foar::
     foar::project::load(entry, &mut |p| std::fs::read_to_string(dir.join(p)).ok()).and_then(|files| foar::project::compile_files(&files))
 }
 
+pub fn compile_dir_with_warnings(dir: &Path, entry: &str) -> Result<(foar::ast::Program, Vec<foar::Diagnostic>), foar::CompileError> {
+    foar::project::load(entry, &mut |p| std::fs::read_to_string(dir.join(p)).ok()).and_then(|files| foar::project::compile_files_with_warnings(&files))
+}
+
 fn project_name(dir: &Path) -> String {
     std::fs::canonicalize(dir)
         .ok()
@@ -173,7 +177,7 @@ fn stamp(dir: &Path) -> u128 {
 }
 
 const RELOAD: &str = r#"<script type="module">
-  // foar dev: reload when a file changes
+  // foar dev: reload when a file changes + live FSM DevTools inspector
   const seen = '__STAMP__';
   setInterval(async () => {
     try {
@@ -181,6 +185,33 @@ const RELOAD: &str = r#"<script type="module">
       if (now !== seen) location.reload();
     } catch {}
   }, 400);
+  // Collapsible FOAR State-Machine Inspector overlay (fetches /__foar/graph)
+  const pill = document.createElement('button');
+  pill.textContent = 'FOAR FSM';
+  pill.setAttribute('aria-label', 'Toggle FOAR State-Machine Inspector');
+  pill.style.cssText = 'position:fixed;right:12px;bottom:12px;z-index:2147483647;padding:5px 10px;border-radius:999px;border:1px solid #2e3a41;background:#101417;color:#e69d2c;font:600 11px/1 ui-monospace,Menlo,monospace;cursor:pointer;opacity:.82';
+  let panel = null;
+  pill.onclick = async () => {
+    if (panel) { panel.remove(); panel = null; return; }
+    panel = document.createElement('div');
+    panel.style.cssText = 'position:fixed;right:12px;bottom:44px;z-index:2147483647;width:min(460px,calc(100vw - 24px));max-height:65vh;overflow:auto;padding:12px 14px;border-radius:10px;border:1px solid #2e3a41;background:#101417;color:#f1f5f4;font:12px/1.45 ui-monospace,Menlo,monospace;box-shadow:0 12px 32px rgba(0,0,0,.45)';
+    panel.textContent = 'Loading FSM graph...';
+    document.body.appendChild(panel);
+    try {
+      const data = await (await fetch('/__foar/graph')).json();
+      const views = (data.graphs || []).map((g) => {
+        const states = (g.states || []).map((s) => `${s.name}${s.name === g.initialState ? ' [init]' : ''}${s.isTerminal ? ' [end]' : ''}`).join(', ');
+        const edges = (g.edges || []).map((e) => `  ${e.from} -> ${e.to} (${e.label})`).join('\n');
+        return `view ${g.viewName}\n  states: ${states}\n${edges || '  (no transitions)'}`;
+      }).join('\n\n');
+      const warns = (data.warnings || []).map((w) => `[${w.code}] ${w.message}`).join('\n');
+      panel.textContent = `${views}${warns ? '\n\nWarnings:\n' + warns : '\n\n0 warnings'}`;
+      panel.style.whiteSpace = 'pre-wrap';
+    } catch (err) {
+      panel.textContent = 'Could not load /__foar/graph: ' + err;
+    }
+  };
+  document.body.appendChild(pill);
 </script>
 "#;
 
@@ -225,27 +256,58 @@ struct Dev {
 }
 
 impl Dev {
-    fn app_js(&self) -> String {
+    fn app_js_and_map(&self) -> (String, String) {
         let started = Instant::now();
-        let result = compile_dir(&self.dir, &self.entry);
+        let result = compile_dir_with_warnings(&self.dir, &self.entry);
         let now = stamp(&self.dir);
         let ok = result.is_ok();
         let mut last = self.last.lock().unwrap();
         if last.map_or(true, |(s, o)| s != now || o != ok) {
             match &result {
-                Ok(_) => println!(
-                    "  {} compiled {} {}",
-                    paint(GREEN, "✓"),
-                    self.entry,
-                    paint(DIM, &format!("in {} ms", started.elapsed().as_millis()))
-                ),
+                Ok((_, warnings)) => {
+                    println!(
+                        "  {} compiled {} {}{}",
+                        paint(GREEN, "✓"),
+                        self.entry,
+                        paint(DIM, &format!("in {} ms", started.elapsed().as_millis())),
+                        if warnings.is_empty() { String::new() } else { format!(" ({} warning(s))", warnings.len()) }
+                    );
+                    for w in warnings {
+                        println!("    {} {}", paint(AMBER, &format!("[{}]", w.code)), w.message);
+                    }
+                }
                 Err(e) => println!("  {} {}", paint(RED, "✗"), paint(RED, &e.to_string())),
             }
             *last = Some((now, ok));
         }
         match result {
-            Ok(p) => foar::program_to_js_module(&p, "./foar-runtime.js"),
-            Err(e) => error_module(&e.to_string()),
+            Ok((p, _)) => {
+                let raw = std::fs::read_to_string(self.dir.join(&self.entry)).ok();
+                let (mut js, map) = foar::program_to_js_module_with_map(&p, "./foar-runtime.js", &self.entry, raw.as_deref());
+                js.push_str("\n//# sourceMappingURL=/app.js.map\n");
+                (js, map)
+            }
+            Err(e) => (error_module(&e.to_string()), "{}".to_string()),
+        }
+    }
+
+    fn app_js(&self) -> String {
+        self.app_js_and_map().0
+    }
+
+    fn fsm_graph_json(&self) -> String {
+        match compile_dir_with_warnings(&self.dir, &self.entry) {
+            Ok((p, warnings)) => {
+                let raw = std::fs::read_to_string(self.dir.join(&self.entry)).unwrap_or_default();
+                let (graphs, _) = foar::fsm::verify_program(&raw, &p);
+                serde_json::json!({
+                    "graphs": graphs,
+                    "warnings": warnings,
+                    "mermaid": foar::fsm::to_mermaid(&graphs),
+                })
+                .to_string()
+            }
+            Err(e) => serde_json::json!({ "error": e }).to_string(),
         }
     }
 
@@ -288,7 +350,9 @@ impl Dev {
         let path = percent_decode(path);
         match path.as_str() {
             "/__foar/stamp" => respond(&mut stream, "200 OK", "text/plain", stamp(&self.dir).to_string().as_bytes()),
+            "/__foar/graph" => respond(&mut stream, "200 OK", mime("x.json"), self.fsm_graph_json().as_bytes()),
             "/app.js" => respond(&mut stream, "200 OK", mime("x.js"), self.app_js().as_bytes()),
+            "/app.js.map" => respond(&mut stream, "200 OK", mime("x.json"), self.app_js_and_map().1.as_bytes()),
             "/foar-runtime.js" if !self.dir.join("foar-runtime.js").is_file() => respond(&mut stream, "200 OK", mime("x.js"), RUNTIME_DEV.as_bytes()),
             _ => self.serve_file(&mut stream, &path),
         }

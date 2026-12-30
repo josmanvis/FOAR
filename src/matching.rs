@@ -266,12 +266,7 @@ impl<'s> Parser<'s> {
                     continue;
                 }
             }
-            // `.len()` -> `.length`
-            if self.tis(t, ".") && toks.get(i + 1).is_some_and(|n| self.tis(n, "len")) && toks.get(i + 2).is_some_and(|n| self.tis(n, "(")) && toks.get(i + 3).is_some_and(|n| self.tis(n, ")")) {
-                out.push_str(".length");
-                i += 4;
-                continue;
-            }
+            // Note: `.len()` is lowered null-safely to `((x)?.length ?? 0)` in crate::transpile
             match t.kind {
                 Kind::Str => out.push_str(&string_literal_to_js(&unescape(self.text(t)))),
                 _ => out.push_str(self.text(t)),
@@ -874,7 +869,7 @@ view App {
         let els = r[1].else_children.as_ref().unwrap();
         assert_eq!(els[0].tag, "If");
         assert_eq!(els[0].else_children.as_ref().unwrap()[0].tag, "Text");
-        assert_eq!(p.views[0].derived[0].expr, "items.length");
+        assert_eq!(p.views[0].derived[0].expr, "((items)?.length ?? 0)");
         let bad = src.replace("                Gallery => { Text(\"a\") Text(\"b\") }\n", "");
         assert!(err(&bad).contains("doesn't handle Layout.Gallery"));
         assert!(err("view V { state S { render { Else { Text(\"x\") } } } }").contains("Else must follow an If block"));

@@ -1,0 +1,254 @@
+==================
+Imports, Data, Enums, and Externs
+==================
+
+// Line comment
+/* Block comment
+   spanning lines */
+import "./shared.foar";
+import { Task, TaskRow } from "./task_row.foar";
+
+data Todo {
+    id: String,
+    text: String,
+    completed: bool,
+}
+
+enum Filter {
+    All,
+    Active,
+    Custom(String, i32),
+}
+
+extern fn random_uuid() -> String;
+extern async fn api_save(count: i32) -> Result<(), String>;
+
+---
+
+(source_file
+  (line_comment)
+  (block_comment)
+  (import_declaration
+    path: (string_literal
+      (string_content)))
+  (import_declaration
+    symbol: (type_identifier)
+    symbol: (type_identifier)
+    path: (string_literal
+      (string_content)))
+  (data_declaration
+    name: (type_identifier)
+    body: (field_declaration_list
+      (field_declaration
+        name: (property_identifier)
+        type: (type_identifier))
+      (field_declaration
+        name: (property_identifier)
+        type: (type_identifier))
+      (field_declaration
+        name: (property_identifier)
+        type: (type_identifier))))
+  (enum_declaration
+    name: (type_identifier)
+    body: (enum_variant_list
+      (enum_variant
+        name: (variant_identifier))
+      (enum_variant
+        name: (variant_identifier))
+      (enum_variant
+        name: (variant_identifier)
+        (type_identifier)
+        (type_identifier))))
+  (extern_declaration
+    name: (identifier)
+    parameters: (parameter_list)
+    return_type: (type_identifier))
+  (extern_declaration
+    name: (identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (type_identifier)))
+    return_type: (generic_type
+      name: (type_identifier)
+      (unit_type)
+      (type_identifier))))
+
+==================
+Views, States, Lifecycle, and Spawn
+==================
+
+view Counter(initial_value: i32) {
+    emits saved(i32), closed;
+    store count: i32 = initial_value;
+    computed is_zero: bool = count == 0;
+    computed doubled = count * 2;
+
+    initial state Idle {
+        render {
+            Text("Count: {count} \"ok\"")
+            Button("Go") -> on_click(Start)
+        }
+        effect Start() {
+            transition Saving;
+        }
+    }
+
+    state Saving {
+        on_enter {
+            spawn api_save(count) {
+                Ok(_) => {
+                    emit saved(count);
+                    transition Done;
+                }
+                Err(msg) => transition Failed(msg);
+            }
+        }
+        render {
+            Spinner("Saving...")
+        }
+    }
+
+    state Failed(message: String) {
+        on_exit {
+            count = 0;
+        }
+        render {
+            Text("Err: {message}")
+        }
+    }
+
+    terminal state Done {
+        render {
+            Text("Finished")
+        }
+    }
+}
+
+---
+
+(source_file
+  (view_declaration
+    name: (type_identifier)
+    parameters: (parameter_list
+      (parameter
+        name: (identifier)
+        type: (type_identifier)))
+    body: (view_body
+      (emits_declaration
+        (emit_signature
+          name: (event_identifier)
+          (type_identifier))
+        (emit_signature
+          name: (event_identifier)))
+      (store_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (identifier))
+      (computed_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (binary_expression
+          left: (identifier)
+          right: (integer_literal)))
+      (computed_declaration
+        name: (identifier)
+        value: (binary_expression
+          left: (identifier)
+          right: (integer_literal)))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content)
+                    (string_interpolation
+                      (identifier))
+                    (string_content)
+                    (escape_sequence)
+                    (string_content)
+                    (escape_sequence)))))
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content))))
+              modifier: (event_modifier
+                event: (event_identifier)
+                handler: (effect_identifier))))
+          (effect_declaration
+            name: (identifier)
+            parameters: (parameter_list)
+            body: (block
+              (transition_statement
+                target: (state_identifier))))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (on_enter_block
+            body: (block
+              (spawn_statement
+                call: (call_expression
+                  function: (identifier)
+                  arguments: (argument_list
+                    (identifier)))
+                (spawn_arm
+                  variant: (enum_constructor)
+                  binding: (identifier)
+                  body: (block
+                    (emit_statement
+                      event: (event_identifier)
+                      arguments: (argument_list
+                        (identifier)))
+                    (transition_statement
+                      target: (state_identifier))))
+                (spawn_arm
+                  variant: (enum_constructor)
+                  binding: (identifier)
+                  body: (transition_statement
+                    target: (state_identifier)
+                    arguments: (argument_list
+                      (identifier)))))))
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content))))))))
+      (state_declaration
+        name: (state_identifier)
+        parameters: (parameter_list
+          (parameter
+            name: (identifier)
+            type: (type_identifier)))
+        body: (state_body
+          (on_exit_block
+            body: (block
+              (assignment_statement
+                left: (identifier)
+                right: (integer_literal))))
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content)
+                    (string_interpolation
+                      (identifier)))))))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content)))))))))))

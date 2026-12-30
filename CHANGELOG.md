@@ -4,6 +4,40 @@ All notable changes to FOAR are documented in this file.
 
 ## Unreleased
 
+## [1.0.0] — 2026-12-30
+
+FOAR 1.0 unifies the compiler, runtime, multi-target codegen, compile-time state-machine verification, full HTML5/SVG DOM surface, and multi-editor tooling into a single production release.
+
+### Language & State-Machine Core
+- **Compile-time FSM graph verifier & Mermaid exporter (`foar graph`)**: statically analyzes every `view` and parallel `region` for unreachable states (`W201`), non-terminal trap states (`W202`), orphan effects (`W203`), dead `animate` / single-use `.morph` rules (`W306`), duplicate `initial` states (`E203`), and empty views (`E204`). Exports Mermaid `stateDiagram-v2` or JSON (`foar graph --format mermaid|json`).
+- **Typed state payloads (`state Ready(user: User, score: i32)`)**: carry typed data directly through `transition Ready(u, 42);` with compile-time arity and type checking.
+- **Structured async concurrency (`spawn`)**: `spawn fetch_item(id) { Ok(v) => ..., Err(e) => ... }` ties async tasks to the active state via a generation guard and `AbortController`, automatically cancelling stale completions on state exit or unmount while syncing store mutations back safely.
+- **Parallel / orthogonal regions (`region Audio { initial state Muted { ... } state Live { ... } }`)**: compose independent sub-state machines without state explosion (`Audio.state`, `-> on_click(Audio.Toggle)`, `transition Audio.Muted;`).
+- **First-class reactive subscriptions (`on_interval(ms)` & `subscribe src { msg => ... }`)**: declarative timers and event streams scoped to a state or context, auto-cleaned on state exit or runtime destroy.
+- **Effect arguments & inline handlers**: pass expressions directly in render bindings (`-> on_click(Delete(item.id, 10))`, `-> on_click(|e| ...)`).
+- **Scoped named imports (`import { A, B as C } from "./path"`)**: validated against exported declarations (`E104`), alongside bare and `@package` imports.
+- **`initial` / `terminal` state modifiers, `extern async fn`, `lazy view`, `Fn(A) -> R` types, `computed` alias, `keyframes` without `@`, `#ref_name` element refs, and inline `test "..." { ... }` blocks**.
+
+### Compiler Reliability & Performance
+- **Zero-regex transpiler & compiler**: removed the `regex` crate dependency completely (shrinking `web/foar.wasm` from 278 KB to **228 KB gzipped, −18%**). All FOAR-to-JS rewrites (`if`/`while`/`for`, closures, `emit`, `retain`, `find_index`, `transition`, `spawn`, `.len()`, `.contains()`, `.is_empty()`, `let mut`) now use a string/comment/delimiter-aware scanner that never corrupts string literals, nested parens, or UTF-8 characters.
+- **Scope-accurate AOT identifier analysis**: fixes false global bindings from property accesses, object keys, regex flags, and destructuring patterns.
+- **Strict static checks**: unknown types rejected with "did you mean" suggestions; JS reserved words and `slot` rejected as prop/binding names; unknown built-in named attributes caught at compile time; multi-file unclosed delimiters reported in the exact offending file.
+- **Compact AOT bundles + direct DOM factories + CSS deduplication**: `--format js` strips empty AST fields, emits direct compiled DOM factories for static render trees, and deduplicates identical `.style({ ... })` blocks (cutting large app JS bundles by ~60% raw / ~45% gzip).
+- **2×–22× faster list updates in `pnpm bench`**: 2,000-row TodoApp mount drops from 1,159 ms to 222 ms, filter from 647 ms to 69 ms, and checkbox toggle from 29.7 ms to 1.3 ms.
+
+### Full Web Platform & Wrapperless DOM
+- **Wrapperless rendering**: `If`, `Match`, `Slot`, `Catch`, `Router`, plain `List` (fixing `List` inside `Select`!), and unstyled / `display: contents` sub-views render directly into their parent via comment-anchor ranges across both client and SSR — zero wrapper `<div>`s and zero-recreation hydration.
+- **Complete HTML5, Table & Inline SVG elements**: `Button` with nested children and `type:`, `Input(type:)` + reactive `secure` boolean fix + HTML5 validation attributes, declarative inline `Svg` children (`Path`, `Circle`, `Rect`, `Line`, `Polyline`, `Polygon`, `G`, `Defs`, `Use`, `SvgText`), `Audio`, `Video(src_object:)` (WebRTC `MediaStream`), `Iframe`, `Span`, `P`, `Ul`, `Ol`, `Li`, `Label`, `Code`, `Pre`, `Header`, `Nav`, `Main`, `Aside`, `Footer`, `Section`, `Article`, `Details`, `Summary`, `Table`/`Thead`/`Tbody`/`Tfoot`/`Tr`/`Th`/`Td`, `El(tag:, attrs:)`, universal `attrs: { ... }`, and built-in windowed `VirtualList(items, item_height:, height:, overscan:)`.
+- **State-level `a11y { ... }` & static WCAG CSS lints**: declarative `role`, `modal`, `label`, `announce`, `live`, `busy`, `focus: #ref`, `restore_focus`, and `escape` per state, plus compile-time WCAG checks (`E301` modal trap, `E302` unknown `#ref`, `W302` contrast ratio, `W303` `outline: none`, `W304` infinite animation without `@reduced-motion`, `W305` heading skip).
+- **Shared-element `.morph(id)` FLIP transitions**, reactive `Portal(target:)` with deduplicated delegated events, typed `Host(name:, props:)` with `onUpdate` (shallow-compared), `app.getRef(name)`, `interactive: false`, `data: { flag: "" }` presence attributes, empty `List` omitting default placeholder text unless `empty:` is given, and eager cross-context `let` recomputation before view effects.
+
+### Tooling, Multi-Target Codegen & Multi-Editor Suite
+- **New CLI commands & flags**: `foar test`, `foar graph`, `foar typegen` (TypeScript `.d.ts` generator), `foar check --strict` / `--format json` / `--root <dir>`, `foar build --sourcemap`, `--format webcomponent` (`--tag`), `--format react`, `--format js-map`, and `--target canvas` (self-contained HTML5 Canvas 2D backend).
+- **Live DevTools FSM Inspector (`foar dev`)**: serves `/__foar/graph` and `/app.js.map` with a collapsible in-page state-machine inspector.
+- **Upgraded Rust LSP (`foar lsp`)**: multi-diagnostics (errors + FSM/WCAG warnings), cross-file workspace indexing, `documentSymbol`, `references`, `rename`, `formatting`, `codeAction` quick fixes, and `signatureHelp`.
+- **Upgraded Vite plugin (`integrations/vite-plugin-foar.js`)**: emits real Source Map v3, wraps `mount`/`hydrate` automatically for HMR preserving BOTH view instances and context stores, and watches scoped `import { ... } from "..."` files.
+- **Multi-editor suite (`editors/`)**: unified VS Code extension (full LSP client + updated TextMate grammar), Tree-sitter grammar (`editors/tree-sitter-foar/`), Zed extension (`editors/zed/`), Vim syntax (`editors/vim/`), `editors/install-all.sh`, and `.editorconfig`.
+
 ## [0.5.0] — 2026-12-29
 
 ### Motion & Styling

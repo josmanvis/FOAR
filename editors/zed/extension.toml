@@ -1,0 +1,12 @@
+id = "foar"
+name = "FOAR"
+version = "1.0.0"
+schema_version = 1
+authors = ["Jose Viscasillas"]
+description = "Syntax highlighting, bracket matching, indentation, and code outline for FOAR (.foar) state-machine UI files."
+repository = "https://github.com/josmanvis/FOAR"
+
+[grammars.foar]
+repository = "https://github.com/josmanvis/FOAR"
+rev = "bbde2a54c18f85e9e49ffd3e51d028aadc19e0f8"
+path = "editors/tree-sitter-foar"

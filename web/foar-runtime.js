@@ -165,6 +165,148 @@ const touchOf = (t) => ({ id: t.identifier, client_x: t.clientX, client_y: t.cli
 const EMPTY = Object.freeze({});
 const EMPTY_LOCALS = Object.freeze(Object.create(null));
 const UNSET = Symbol('unset');
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+// Built-in transpiler runtime helpers for Rust idioms (.contains, .is_empty, let mut clone)
+function __f4Contains(col, item) {
+  if (col == null) return false;
+  if (typeof col === 'string' || Array.isArray(col)) return col.includes(item);
+  if (typeof col.has === 'function') return col.has(item);
+  if (typeof col === 'object') return Object.prototype.hasOwnProperty.call(col, item);
+  return false;
+}
+function __f4IsEmpty(col) {
+  if (col == null) return true;
+  if (typeof col === 'string' || Array.isArray(col)) return col.length === 0;
+  if (typeof col.size === 'number') return col.size === 0;
+  if (typeof col === 'object') return Object.keys(col).length === 0;
+  return !col;
+}
+function __f4Clone(v) {
+  if (v === null || typeof v !== 'object') return v;
+  if (typeof structuredClone === 'function') {
+    try { return structuredClone(v); } catch {}
+  }
+  return Array.isArray(v) ? v.slice() : Object.assign({}, v);
+}
+
+const SEMANTIC_LEAF_TAGS = Object.freeze({
+  Span: ['span', 'f4-span'],
+  P: ['p', 'f4-p'],
+  Code: ['code', 'f4-code'],
+  Pre: ['pre', 'f4-pre'],
+  Label: ['label', 'f4-label'],
+  Li: ['li', 'f4-li'],
+  Summary: ['summary', 'f4-summary'],
+  Th: ['th', 'f4-th'],
+  Td: ['td', 'f4-td'],
+});
+const SEMANTIC_BOX_TAGS = Object.freeze({
+  Ul: ['ul', 'f4-ul'],
+  Ol: ['ol', 'f4-ol'],
+  Header: ['header', 'f4-header'],
+  Nav: ['nav', 'f4-nav'],
+  Main: ['main', 'f4-main'],
+  Aside: ['aside', 'f4-aside'],
+  Footer: ['footer', 'f4-footer'],
+  Section: ['section', 'f4-section'],
+  Article: ['article', 'f4-article'],
+  Details: ['details', 'f4-details'],
+  Table: ['table', 'f4-table'],
+  Thead: ['thead', 'f4-thead'],
+  Tbody: ['tbody', 'f4-tbody'],
+  Tfoot: ['tfoot', 'f4-tfoot'],
+  Tr: ['tr', 'f4-tr'],
+});
+const SVG_CHILD_TAGS = Object.freeze({
+  Path: 'path', SvgPath: 'path',
+  Circle: 'circle', SvgCircle: 'circle',
+  Rect: 'rect', SvgRect: 'rect',
+  Line: 'line', SvgLine: 'line',
+  Polyline: 'polyline', SvgPolyline: 'polyline',
+  Polygon: 'polygon', SvgPolygon: 'polygon',
+  G: 'g', SvgGroup: 'g',
+  Defs: 'defs', SvgDefs: 'defs',
+  Use: 'use', SvgUse: 'use',
+  SvgText: 'text',
+});
+const SVG_ATTR_MAP = Object.freeze({
+  d: 'd', fill: 'fill', stroke: 'stroke', stroke_width: 'stroke-width',
+  stroke_linecap: 'stroke-linecap', stroke_linejoin: 'stroke-linejoin',
+  opacity: 'opacity', transform: 'transform', fill_rule: 'fill-rule',
+  clip_rule: 'clip-rule', clip_path: 'clip-path',
+  cx: 'cx', cy: 'cy', r: 'r', x: 'x', y: 'y', rx: 'rx', ry: 'ry',
+  width: 'width', height: 'height', x1: 'x1', y1: 'y1', x2: 'x2', y2: 'y2',
+  points: 'points', href: 'href', dx: 'dx', dy: 'dy',
+  font_size: 'font-size', text_anchor: 'text-anchor', dominant_baseline: 'dominant-baseline',
+});
+
+const normalizedPrograms = new WeakSet();
+function normalizeNode(n) {
+  if (!n || typeof n !== 'object') return;
+  if (!n.args) n.args = EMPTY_ARRAY;
+  if (!n.namedArgs) n.namedArgs = EMPTY;
+  if (!n.children) n.children = EMPTY_ARRAY;
+  if (!n.events) n.events = EMPTY;
+  if (n.style && !n.style.dynamic) n.style.dynamic = EMPTY_ARRAY;
+  for (let i = 0; i < n.children.length; i++) normalizeNode(n.children[i]);
+  if (n.elseChildren) for (let i = 0; i < n.elseChildren.length; i++) normalizeNode(n.elseChildren[i]);
+  if (n.arms) {
+    for (let i = 0; i < n.arms.length; i++) {
+      const ch = n.arms[i].children;
+      if (ch) for (let j = 0; j < ch.length; j++) normalizeNode(ch[j]);
+    }
+  }
+}
+function normalizeEffectBody(e) {
+  if (!e || typeof e !== 'object') return;
+  if (!e.transitions) e.transitions = EMPTY_ARRAY;
+  if (!e.emissions) e.emissions = EMPTY_ARRAY;
+  if (!e.params) e.params = EMPTY_ARRAY;
+}
+function normalizeState(s) {
+  if (!s || typeof s !== 'object') return;
+  if (!s.render) s.render = EMPTY_ARRAY;
+  if (!s.effects) s.effects = EMPTY_ARRAY;
+  if (!s.params) s.params = EMPTY_ARRAY;
+  if (!s.keyHandlers) s.keyHandlers = EMPTY_ARRAY;
+  if (!s.subscriptions) s.subscriptions = EMPTY_ARRAY;
+  for (let i = 0; i < s.render.length; i++) normalizeNode(s.render[i]);
+  for (let i = 0; i < s.effects.length; i++) normalizeEffectBody(s.effects[i]);
+  if (s.onEnter) normalizeEffectBody(s.onEnter);
+  if (s.onExit) normalizeEffectBody(s.onExit);
+  if (s.onError) normalizeEffectBody(s.onError);
+  if (s.onUnmount) normalizeEffectBody(s.onUnmount);
+  for (let i = 0; i < s.keyHandlers.length; i++) normalizeEffectBody(s.keyHandlers[i].body);
+  for (let i = 0; i < s.subscriptions.length; i++) normalizeEffectBody(s.subscriptions[i].body);
+}
+function normalizeCompactAst(ast) {
+  if (!ast || typeof ast !== 'object' || normalizedPrograms.has(ast)) return ast;
+  normalizedPrograms.add(ast);
+  for (const c of ast.contexts || EMPTY_ARRAY) {
+    if (!c.stores) c.stores = EMPTY_ARRAY;
+    if (!c.derived) c.derived = EMPTY_ARRAY;
+    if (!c.effects) c.effects = EMPTY_ARRAY;
+    if (!c.subscriptions) c.subscriptions = EMPTY_ARRAY;
+    if (!c.regions) c.regions = EMPTY_ARRAY;
+    for (let i = 0; i < c.effects.length; i++) normalizeEffectBody(c.effects[i]);
+    for (let i = 0; i < c.subscriptions.length; i++) normalizeEffectBody(c.subscriptions[i].body);
+    for (const r of c.regions) for (const s of r.states || EMPTY_ARRAY) normalizeState(s);
+  }
+  for (const v of ast.views || EMPTY_ARRAY) {
+    if (v.style && !v.style.dynamic) v.style.dynamic = EMPTY_ARRAY;
+    if (!v.params) v.params = EMPTY_ARRAY;
+    if (!v.stores) v.stores = EMPTY_ARRAY;
+    if (!v.derived) v.derived = EMPTY_ARRAY;
+    if (!v.uses) v.uses = EMPTY_ARRAY;
+    if (!v.animations) v.animations = EMPTY_ARRAY;
+    if (!v.regions) v.regions = EMPTY_ARRAY;
+    if (v.onUnmount) normalizeEffectBody(v.onUnmount);
+    for (const s of v.states || EMPTY_ARRAY) normalizeState(s);
+    for (const r of v.regions) for (const s of r.states || EMPTY_ARRAY) normalizeState(s);
+  }
+  return ast;
+}
 
 const BASE_CSS = [
   ':where(.f4-row){display:flex;flex-direction:row;gap:10px;align-items:center}',
@@ -210,6 +352,7 @@ const compileErrors = new Set();
  * the module; the runtime never has to create code dynamically for them.
  */
 export function attachPrecompiled(program, compiled) {
+  normalizeCompactAst(program);
   Object.defineProperty(program, '__foarCompiled', {
     value: compiled || {}, configurable: true, enumerable: false, writable: false,
   });
@@ -345,7 +488,7 @@ export function compileExpr(expr, varNames = [], localNames = [], precompiled = 
   return ($v, $l) => raw($v, $l, globals);
 }
 
-const HELPERS = ['__transition', '__emit', '__asyncTransition'];
+const HELPERS = ['__transition', '__emit', '__asyncTransition', '__spawn'];
 
 // Compiles an effect body once. Returns { fn, names, externs } where fn takes
 // the values for `names`, the helpers, then the `externs` (host functions),
@@ -359,31 +502,38 @@ function effectKey(eff, storeNames, propNames) {
 }
 
 function compileEffectWithPrecompiled(eff, storeNames, propNames, externNames, cache, precompiled) {
-  let compiled = cache.get(eff);
-  if (compiled) return compiled;
+  const cacheKey = `${storeNames.join(',')}|${propNames.join(',')}`;
+  let byScope = cache.get(eff);
+  if (byScope && byScope.has(cacheKey)) return byScope.get(cacheKey);
   const paramNames = (eff.params || []).map((p) => p.name);
   const names = dedupe([...storeNames, ...propNames, ...paramNames]);
   const externs = externNames.filter((n) => !names.includes(n) && !HELPERS.includes(n));
   const staticFn = precompiled?.effects?.[effectKey(eff, storeNames, propNames)];
+  let compiled;
   if (typeof staticFn === 'function') {
     compiled = { fn: null, staticFn, names, paramNames, externs };
-    cache.set(eff, compiled);
-    return compiled;
-  }
-  const src = `"use strict";
+  } else {
+    const retStores = storeNames.join(',');
+    const src = `"use strict";
+const __spawn = (p, ok, err) => __spawnRaw(p, ok ? (v) => { ok(v); return [${retStores}]; } : null, err ? (e) => { err(e); return [${retStores}]; } : null);
 (() => {
 ${eff.jsBody}
 })();
-return [${storeNames.join(',')}];`;
-  let fn;
-  try {
-    fn = new Function(...names, ...HELPERS, ...externs, src);
-  } catch (err) {
-    console.error(`FOAR: cannot compile effect ${eff.name || 'on_exit'}: ${err.message}\n${eff.jsBody}`);
-    fn = () => null;
+return [${retStores}];`;
+    let fn;
+    try {
+      fn = new Function(...names, '__transition', '__emit', '__asyncTransition', '__spawnRaw', ...externs, src);
+    } catch (err) {
+      console.error(`FOAR: cannot compile effect ${eff.name || 'on_exit'}: ${err.message}\n${eff.jsBody}`);
+      fn = () => null;
+    }
+    compiled = { fn, names, paramNames, externs };
   }
-  compiled = { fn, names, paramNames, externs };
-  cache.set(eff, compiled);
+  if (!byScope) {
+    byScope = new Map();
+    cache.set(eff, byScope);
+  }
+  byScope.set(cacheKey, compiled);
   return compiled;
 }
 
@@ -769,6 +919,7 @@ function contextsInOrder(list = []) {
 }
 
 export function createFoarRuntime(ast, container, callbacks = {}) {
+  normalizeCompactAst(ast);
   const rootViewDecl = ast.views[0];
   if (!rootViewDecl) {
     container.textContent = 'No view declarations found in .foar file.';
@@ -783,6 +934,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   const instances = new Map(); // key -> instance (live registry)
   const HANDLERS = Symbol('f4-handlers'); // element[HANDLERS] -> { [eventType]: fn } (proxy-safe & GC-safe)
   const CAPTURE = Symbol('f4-capture'); // element[CAPTURE] -> capture-phase handlers (`on_click_capture`)
+  const HANDLED = Symbol('f4-handled'); // guards against nested Portal / container double-dispatch
+  const refs = new Map(); // #ref_name / ref: -> live DOM element
+  const runtimeCleanups = [];
   // DOM event types some element listens for: a delegated listener each, on the root and on portals
   const usedEventTypes = new Set(EVENT_TYPES);
   const listeningRoots = new Set();
@@ -988,6 +1142,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     if (v === undefined || v === null || v === '') el.removeAttribute(name);
     else el.setAttribute(name, typeof v === 'boolean' ? String(v) : v);
   }
+  // For `data:` and `data_*`: empty string `""` is a valid HTML presence attribute (only null/undefined/false remove).
+  function setDataAttr(el, name, v) {
+    if (!name) return;
+    if (v === undefined || v === null || v === false) el.removeAttribute(name);
+    else el.setAttribute(name, v === true ? 'true' : String(v));
+  }
   const asyncTimers = new Set();
   const warned = new Set();
   const badges = callbacks.badges === true;
@@ -1034,10 +1194,13 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const s = String(target).trim();
     if (!s) return false;
     let el = null;
-    if (s.startsWith('#') || s.startsWith('.') || s.startsWith('[')) {
+    if (s.startsWith('#')) {
+      el = refs.get(s.slice(1)) || null;
+      if (!el) { try { el = doc.querySelector(s); } catch {} }
+    } else if (s.startsWith('.') || s.startsWith('[')) {
       try { el = doc.querySelector(s); } catch {}
     } else {
-      el = doc.getElementById(s) || hosts.get(s) || null;
+      el = refs.get(s) || doc.getElementById(s) || hosts.get(s) || null;
     }
     if (!el || typeof el.focus !== 'function') return false;
     if (el.tabIndex < 0 && !el.hasAttribute('tabindex')) el.setAttribute('tabindex', '-1');
@@ -1106,7 +1269,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       null
     );
   }
-  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate, replace, announce, focus }, callbacks.bindings || {});
+  const externs = Object.assign(
+    Object.create(null),
+    { random_uuid, t, t_key, route, navigate, replace, announce, focus, __f4Contains, __f4IsEmpty, __f4Clone },
+    callbacks.bindings || {},
+  );
   let externNames = EMPTY_ARRAY;
   // Generated ES modules attach static evaluators. JSON programs deliberately
   // retain the legacy fallback below for playgrounds and tooling, but a module
@@ -1145,6 +1312,86 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       ctx.obj[d.name] = safeEval(d.fn, ctx.obj, EMPTY_LOCALS, d.expr);
     }
   }
+  function recomputeAllContexts() {
+    for (const ctx of contexts.values()) recomputeContext(ctx);
+  }
+  function runCtxEffect(ctx, ef, args = []) {
+    recomputeAllContexts();
+    const ctxNoop = () => {};
+    const compiled = compileEffectWithPrecompiled(ef, ctx.storeNames, ctx.derivedNames, externNames, effectCache, staticProgram);
+    const vals = [];
+    for (let i = 0; i < compiled.names.length; i++) {
+      const n = compiled.names[i];
+      const pi = compiled.paramNames.indexOf(n);
+      vals.push(pi !== -1 ? args[pi] : ctx.obj[n]);
+    }
+    const ctxSpawn = (work, onOk, onErr) => {
+      Promise.resolve()
+        .then(() => (typeof work === 'function' ? work() : work))
+        .then(
+          (val) => {
+            if (destroyed) return;
+            const out = onOk ? onOk(val) : null;
+            if (out) for (let i = 0; i < ctx.storeNames.length; i++) ctx.obj[ctx.storeNames[i]] = out[i];
+            recomputeAllContexts();
+            invalidate();
+          },
+          (err) => {
+            if (destroyed) return;
+            const out = onErr ? onErr(err?.message || String(err)) : null;
+            if (out) for (let i = 0; i < ctx.storeNames.length; i++) ctx.obj[ctx.storeNames[i]] = out[i];
+            recomputeAllContexts();
+            invalidate();
+          },
+        );
+    };
+    const ctxTransition = (next) => {
+      if (typeof next === 'string' && next.includes('.')) {
+        const [rName, rState] = next.split('.');
+        const reg = ctx.regions?.get(rName);
+        if (reg) {
+          reg.state = rState;
+          ctx.obj[rName].state = rState;
+          invalidate();
+        }
+      }
+    };
+    vals.push(ctxTransition, ctxNoop, ctxNoop, ctxSpawn);
+    for (const n of compiled.externs) vals.push(externs[n]);
+    try {
+      const out = compiled.staticFn
+        ? compiled.staticFn(ctx.obj, args, [ctxTransition, ctxNoop, ctxNoop, ctxSpawn], externs)
+        : compiled.fn.apply(null, vals);
+      if (out) for (let i = 0; i < ctx.storeNames.length; i++) ctx.obj[ctx.storeNames[i]] = out[i];
+      recomputeAllContexts();
+    } catch (err) {
+      console.error(`FOAR: error in context effect ${ctx.decl.name}.${ef.name || 'sub'}:`, err);
+    }
+    invalidate();
+  }
+  function attachSubscription(sub, evalSource, onTrigger, cleanups) {
+    if (sub.kind === 'interval') {
+      const ms = Math.max(1, Number(evalSource(sub.sourceExpr)) || 1000);
+      const id = setInterval(() => onTrigger([]), ms);
+      cleanups.push(() => clearInterval(id));
+    } else if (sub.kind === 'stream') {
+      const src = evalSource(sub.sourceExpr);
+      const onMsg = (msg) => onTrigger([msg]);
+      let unsub = null;
+      if (typeof src === 'string' && typeof callbacks.bindings?.[src] === 'function') {
+        unsub = callbacks.bindings[src](onMsg);
+      } else if (src && typeof src.subscribe === 'function') {
+        const handle = src.subscribe(onMsg);
+        unsub = typeof handle === 'function' ? handle : () => handle?.unsubscribe?.();
+      } else if (typeof src === 'function') {
+        unsub = src(onMsg);
+      } else if (src && typeof src.addEventListener === 'function') {
+        src.addEventListener('message', onMsg);
+        unsub = () => src.removeEventListener('message', onMsg);
+      }
+      if (typeof unsub === 'function') cleanups.push(unsub);
+    }
+  }
   for (const ctx of contexts.values()) {
     const savedCtx = hydrating && initialContexts && initialContexts[ctx.decl.name];
     for (const st of ctx.decl.stores) {
@@ -1155,6 +1402,13 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         ctx.obj[st.name] = safeEval(fn, ctx.obj, EMPTY_LOCALS, st.initExpr);
       }
     }
+    ctx.regions = new Map();
+    for (const reg of ctx.decl.regions || EMPTY_ARRAY) {
+      const rState = { decl: reg, state: reg.initialState || reg.states[0]?.name || 'Initial' };
+      ctx.regions.set(reg.name, rState);
+      ctx.obj[reg.name] = { state: rState.state, is(s) { return this.state === s; } };
+      ctx.varNames.push(reg.name);
+    }
     ctx.derived = (ctx.decl.derived || []).map((d) => ({
       name: d.name,
       expr: d.expr,
@@ -1162,31 +1416,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }));
     recomputeContext(ctx);
     ctx.lastValues = Object.fromEntries(ctx.varNames.map((name) => [name, ctx.obj[name]]));
-    const ctxNoop = () => {};
     for (const ef of ctx.decl.effects || []) {
-      const compiled = compileEffectWithPrecompiled(ef, ctx.storeNames, ctx.derivedNames, externNames, effectCache, staticProgram);
       ctx.obj[ef.name] = (...args) => {
         if (destroyed) return;
-        recomputeContext(ctx);
-        const vals = [];
-        for (let i = 0; i < compiled.names.length; i++) {
-          const n = compiled.names[i];
-          const pi = compiled.paramNames.indexOf(n);
-          vals.push(pi !== -1 ? args[pi] : ctx.obj[n]);
-        }
-        vals.push(ctxNoop, ctxNoop, ctxNoop);
-        for (const n of compiled.externs) vals.push(externs[n]);
-        try {
-          const out = compiled.staticFn
-            ? compiled.staticFn(ctx.obj, args, [ctxNoop, ctxNoop, ctxNoop], externs)
-            : compiled.fn.apply(null, vals);
-          if (out) for (let i = 0; i < ctx.storeNames.length; i++) ctx.obj[ctx.storeNames[i]] = out[i];
-          recomputeContext(ctx);
-        } catch (err) {
-          console.error(`FOAR: error in context effect ${ctx.decl.name}.${ef.name}:`, err);
-        }
-        invalidate();
+        runCtxEffect(ctx, ef, args);
       };
+    }
+    for (const sub of ctx.decl.subscriptions || EMPTY_ARRAY) {
+      const srcFn = compile(sub.sourceExpr, ctx.varNames, EMPTY_ARRAY);
+      attachSubscription(
+        sub,
+        (expr) => safeEval(srcFn, ctx.obj, EMPTY_LOCALS, expr),
+        (args) => { if (!destroyed) runCtxEffect(ctx, sub.body, args); },
+        runtimeCleanups,
+      );
     }
   }
 
@@ -1241,16 +1484,19 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const propNames = decl.params.map((p) => p.name);
     const storeNames = decl.stores.map((s) => s.name);
     const derivedNames = (decl.derived || []).map((d) => d.name);
+    const regionNames = (decl.regions || []).map((r) => r.name);
+    const stateParamNames = [];
     // `view Row(check: bool = false)`: defaults for props that aren't given
     const propDefaults = new Map(
       decl.params.filter((p) => p.default !== undefined).map((p) => [p.name, { expr: p.default, fn: compile(p.default, EMPTY_ARRAY, EMPTY_ARRAY) }]),
     );
     const states = new Map();
     for (const s of decl.states) {
+      for (const sp of s.params || EMPTY_ARRAY) stateParamNames.push(sp.name);
       states.set(s.name, { decl: s, effects: new Map(s.effects.map((e) => [e.name, e])) });
     }
     const hostStyle = compileStyle(decl.style);
-    const varNames = dedupe([...propNames, ...storeNames, ...derivedNames]);
+    const varNames = dedupe([...propNames, ...storeNames, ...derivedNames, ...regionNames, ...stateParamNames]);
     const viewExprCache = new Map();
     const compileViewExpr = (expr) => {
       let fn = viewExprCache.get(expr);
@@ -1260,6 +1506,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       }
       return fn;
     };
+    const firstState = (decl.initialState && decl.states.find((s) => s.name === decl.initialState)) || decl.states[0] || null;
     m = {
       impure: callsImpureHost(decl),
       decl,
@@ -1268,12 +1515,13 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       storeNames,
       storeInits: decl.stores.map((st) => ({ name: st.name, expr: st.initExpr, fn: compileViewExpr(st.initExpr) })),
       derivedNames,
+      regionNames,
       // `let` values, in order (a later one may use an earlier one)
       derived: (decl.derived || []).map((d) => ({ name: d.name, expr: d.expr, fn: compileViewExpr(d.expr), deps: exprDeps(d.expr) })),
       varNames,
       compile: compileViewExpr,
       states,
-      firstState: decl.states[0] || null,
+      firstState,
       hostStyle,
       hostClassName: hostStyle.cls ? `f4-view-host f4-view-${decl.name} ${hostStyle.cls}` : `f4-view-host f4-view-${decl.name}`,
     };
@@ -1324,6 +1572,171 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
   }
 
+  // ---- Block range primitives (wrapperless DOM without extra <div>s) -------
+  function createRange(label = '') {
+    const start = doc.createComment(label);
+    const end = doc.createComment('');
+    const _frag = doc.createDocumentFragment();
+    _frag.append(start, end);
+    return { isRange: true, start, end, _frag, el: start };
+  }
+  function moveRangeNodes(parent, start, end, ref) {
+    let cur = start;
+    while (cur) {
+      const next = cur.nextSibling;
+      parent.insertBefore(cur, ref);
+      if (cur === end) break;
+      cur = next;
+    }
+  }
+  function firstExistingElInBlock(b, parent) {
+    if (!b) return null;
+    if (!b.isRange) return b.el && b.el.parentNode === parent ? b.el : null;
+    const list = b.blocks || EMPTY_ARRAY;
+    for (let i = 0; i < list.length; i++) {
+      const found = firstExistingElInBlock(list[i], parent);
+      if (found) return found;
+    }
+    return null;
+  }
+  function lastExistingElInBlock(b, parent) {
+    if (!b) return null;
+    if (!b.isRange) return b.el && b.el.parentNode === parent ? b.el : null;
+    const list = b.blocks || EMPTY_ARRAY;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const found = lastExistingElInBlock(list[i], parent);
+      if (found) return found;
+    }
+    return null;
+  }
+  function insertBlockBefore(parent, b, ref) {
+    if (!b.isRange) {
+      if (b.el.parentNode !== parent || (ref && b.el.nextSibling !== ref)) {
+        if (ref) parent.insertBefore(b.el, ref);
+        else parent.appendChild(b.el);
+      }
+      return;
+    }
+    if (b.start.parentNode === b._frag) {
+      if (ref) parent.insertBefore(b._frag, ref);
+      else parent.appendChild(b._frag);
+    } else {
+      moveRangeNodes(parent, b.start, b.end, ref || null);
+    }
+  }
+  function appendBlock(parent, b) {
+    if (!b.isRange) {
+      if (!hydrating || b.el.parentNode !== parent) parent.appendChild(b.el);
+      return;
+    }
+    if (hydrating) {
+      const first = firstExistingElInBlock(b, parent);
+      if (first) {
+        const last = lastExistingElInBlock(b, parent);
+        parent.insertBefore(b.start, first);
+        parent.insertBefore(b.end, last.nextSibling);
+        // Any non-claimed sub-blocks still sitting in _frag get anchored properly
+        for (const ch of b.blocks || EMPTY_ARRAY) {
+          if (ch.isRange && ch.start.parentNode !== parent) appendBlock(parent, ch);
+        }
+        return;
+      }
+      parent.insertBefore(b._frag, hyCursor || null);
+      return;
+    }
+    insertBlockBefore(parent, b, null);
+  }
+  function moveBlockBefore(parent, b, cursor, canMove) {
+    if (!b.isRange) {
+      const n = b.el;
+      if (n === cursor) return cursor.nextSibling;
+      if (canMove && n.parentNode === parent) parent.moveBefore(n, cursor);
+      else parent.insertBefore(n, cursor);
+      return cursor;
+    }
+    if (b.start === cursor) return b.end.nextSibling;
+    if (b.start.parentNode === b._frag) {
+      parent.insertBefore(b._frag, cursor);
+    } else {
+      moveRangeNodes(parent, b.start, b.end, cursor);
+    }
+    return cursor;
+  }
+  function removeBlock(b) {
+    if (!b.isRange) {
+      b.el.remove();
+      return;
+    }
+    let cur = b.start;
+    while (cur) {
+      const next = cur.nextSibling;
+      cur.remove();
+      if (cur === b.end) break;
+      cur = next;
+    }
+  }
+  function collectBlockElements(blocks, out = []) {
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i];
+      if (!b) continue;
+      if (!b.isRange) {
+        if (b.el && b.el.nodeType === 1) out.push(b.el);
+      } else {
+        for (let cur = b.start.nextSibling; cur && cur !== b.end; cur = cur.nextSibling) {
+          if (cur.nodeType === 1) out.push(cur);
+        }
+      }
+    }
+    return out;
+  }
+  function snapshotMorphRects(blocks) {
+    const map = new Map();
+    const els = collectBlockElements(blocks);
+    for (const rootEl of els) {
+      if (rootEl.dataset?.f4Morph && rootEl.getBoundingClientRect) {
+        map.set(rootEl.dataset.f4Morph, rootEl.getBoundingClientRect());
+      }
+      if (rootEl.querySelectorAll) {
+        for (const m of rootEl.querySelectorAll('[data-f4-morph]')) {
+          if (m.getBoundingClientRect) map.set(m.dataset.f4Morph, m.getBoundingClientRect());
+        }
+      }
+    }
+    return map;
+  }
+  function applyMorphFlip(blocks, prevRects, duration = 220, easing = 'cubic-bezier(0.22, 1, 0.36, 1)') {
+    if (!prevRects || prevRects.size === 0 || motionDisabled()) return;
+    const els = collectBlockElements(blocks);
+    const targets = [];
+    for (const rootEl of els) {
+      if (rootEl.dataset?.f4Morph) targets.push(rootEl);
+      if (rootEl.querySelectorAll) {
+        for (const m of rootEl.querySelectorAll('[data-f4-morph]')) targets.push(m);
+      }
+    }
+    for (const el of targets) {
+      const id = el.dataset.f4Morph;
+      const oldR = prevRects.get(id);
+      if (!oldR || typeof el.animate !== 'function' || !el.getBoundingClientRect) continue;
+      const newR = el.getBoundingClientRect();
+      if (!newR.width || !newR.height) continue;
+      const dx = oldR.left - newR.left;
+      const dy = oldR.top - newR.top;
+      const sx = oldR.width / newR.width;
+      const sy = oldR.height / newR.height;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && Math.abs(sx - 1) < 0.01 && Math.abs(sy - 1) < 0.01) continue;
+      try {
+        el.animate(
+          [
+            { transformOrigin: 'top left', transform: `translate(${dx}px, ${dy}px) scale(${sx}, ${sy})` },
+            { transformOrigin: 'top left', transform: 'none' },
+          ],
+          { duration, easing },
+        );
+      } catch {}
+    }
+  }
+
   // ---- instances -----------------------------------------------------------
   function createInstance(key, decl, props, parentEmitter, parentInst, slotCtx = null) {
     const meta = metaFor(decl);
@@ -1337,10 +1750,18 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       vars,
       state: meta.firstState ? meta.firstState.name : 'Initial',
       mountedState: null,
+      statePayload: EMPTY_ARRAY,
+      stateGen: 0,
+      stateAbort: null,
+      stateCleanups: [],
+      regions: new Map(),
+      _prevFocus: null,
       parentEmitter,
       parentInst,
       slotCtx,
       host: null,
+      range: null,
+      isWrapperless: false,
       badgeState: null,
       hostBindings: EMPTY_ARRAY,
       blocks: EMPTY_ARRAY,
@@ -1352,6 +1773,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const savedInst = hydrating && initialInstances && initialInstances[key];
     if (savedInst && savedInst.state && meta.states.has(savedInst.state)) {
       inst.state = savedInst.state;
+    }
+    for (const reg of decl.regions || EMPTY_ARRAY) {
+      const rInit = reg.initialState || reg.states[0]?.name || 'Initial';
+      const rRec = { decl: reg, state: rInit, states: new Map(reg.states.map((rs) => [rs.name, rs])) };
+      inst.regions.set(reg.name, rRec);
+      vars[reg.name] = { state: rInit, is(s) { return this.state === s; } };
     }
     const initLocals = EMPTY_LOCALS;
     for (let i = 0; i < meta.storeInits.length; i++) {
@@ -1377,12 +1804,63 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
   }
 
-  function makeHelpers(inst) {
-    const __transition = (next) => {
+  function transitionRegion(inst, regName, nextState) {
+    const reg = inst.regions.get(regName);
+    if (!reg || reg.state === nextState) return;
+    const prevRs = reg.states.get(reg.state);
+    if (prevRs?.onExit) runEffect(inst, prevRs.onExit, [], regName);
+    const from = reg.state;
+    reg.state = nextState;
+    inst.vars[regName] = { state: nextState, is(s) { return this.state === s; } };
+    markDirty(inst, regName);
+    callbacks.onTransition?.({ instanceKey: inst.key, viewName: `${inst.viewName}.${regName}`, from, to: nextState });
+    const nextRs = reg.states.get(nextState);
+    if (nextRs?.onEnter) runEffect(inst, nextRs.onEnter, [], regName);
+    invalidate();
+  }
+
+  function applyStoreWriteback(inst, out) {
+    if (!out) return;
+    const storeNames = inst.meta.storeNames;
+    let changed = 0;
+    for (let i = 0; i < storeNames.length; i++) {
+      const name = storeNames[i];
+      if (inst.vars[name] !== out[i]) {
+        inst.vars[name] = out[i];
+        markDirty(inst, name);
+        changed++;
+      }
+    }
+    if (changed === 0 && storeNames.length > 0) {
+      if (emitDepth > 0) {
+        for (let i = 0; i < storeNames.length; i++) {
+          const v = inst.vars[storeNames[i]];
+          if (v !== null && typeof v === 'object') markDirty(inst, storeNames[i]);
+        }
+      } else {
+        markDirty(inst, '*');
+      }
+    }
+  }
+
+  function makeHelpers(inst, activeRegion = null) {
+    const __transition = (next, payloadArgs) => {
+      if (typeof next === 'string' && next.includes('.')) {
+        const [rName, rState] = next.split('.');
+        if (inst.regions.has(rName)) {
+          transitionRegion(inst, rName, rState);
+          return;
+        }
+      }
+      if (activeRegion && inst.regions.get(activeRegion)?.states.has(next)) {
+        transitionRegion(inst, activeRegion, next);
+        return;
+      }
       const from = inst.state;
       inst.state = next;
+      inst.statePayload = Array.isArray(payloadArgs) ? payloadArgs : EMPTY_ARRAY;
       markDirty(inst, null);
-      callbacks.onTransition?.({ instanceKey: inst.key, viewName: inst.viewName, from, to: next });
+      callbacks.onTransition?.({ instanceKey: inst.key, viewName: inst.viewName, from, to: next, payload: inst.statePayload });
       invalidate();
     };
     const __emit = (event, payload) => {
@@ -1400,6 +1878,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const __asyncTransition = (apiName, apiArgs, next) => {
       const from = inst.state;
       inst.state = next;
+      inst.statePayload = EMPTY_ARRAY;
       markDirty(inst, null);
       callbacks.onTransition?.({
         instanceKey: inst.key,
@@ -1442,17 +1921,49 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         asyncTimers.add(t);
       }
     };
-    return [__transition, __emit, __asyncTransition];
+    // Structured async concurrency: auto-cancels stale completions if the view exits the state or disposes!
+    const __spawn = (work, onOk, onErr) => {
+      const gen = inst.stateGen;
+      const sig = inst.stateAbort?.signal;
+      Promise.resolve()
+        .then(() => (typeof work === 'function' ? work(sig) : work))
+        .then(
+          (val) => {
+            if (destroyed || inst.disposed || inst.stateGen !== gen) return;
+            const out = onOk ? onOk(val) : null;
+            applyStoreWriteback(inst, out);
+            invalidate();
+          },
+          (err) => {
+            if (destroyed || inst.disposed || inst.stateGen !== gen) return;
+            if (onErr) {
+              const out = onErr(err?.message || String(err));
+              applyStoreWriteback(inst, out);
+              invalidate();
+            } else {
+              console.error(`FOAR: unhandled spawn error in ${inst.viewName}.${inst.state}:`, err);
+            }
+          },
+        );
+    };
+    return [__transition, __emit, __asyncTransition, __spawn];
   }
 
-  function runEffect(inst, eff, args) {
-    const { storeNames, propNames, derivedNames } = inst.meta;
+  function runEffect(inst, eff, args, activeRegion = null) {
+    if (contexts.size > 0) recomputeAllContexts();
+    const { storeNames, propNames, derivedNames, regionNames } = inst.meta;
     if (derivedNames.length && (inst.dirtyVars || pendingGlobalChanges.size > 0)) {
       computeDerived(inst);
     }
-    const helpers = inst.helpers || (inst.helpers = makeHelpers(inst));
-    // derived values are read-only inputs, like props
-    const c = compileEffectWithPrecompiled(eff, storeNames, derivedNames.length ? [...propNames, ...derivedNames] : propNames, externNames, effectCache, staticProgram);
+    const st = inst.meta.states.get(inst.state);
+    const spNames = (st?.decl.params || EMPTY_ARRAY).map((p) => p.name);
+    const readOnly = derivedNames.length || regionNames.length || spNames.length
+      ? dedupe([...propNames, ...derivedNames, ...regionNames, ...spNames])
+      : propNames;
+    const helpers = activeRegion
+      ? makeHelpers(inst, activeRegion)
+      : (inst.helpers || (inst.helpers = makeHelpers(inst)));
+    const c = compileEffectWithPrecompiled(eff, storeNames, readOnly, externNames, effectCache, staticProgram);
     const { fn, names, paramNames } = c;
     const vals = [];
     for (let i = 0; i < names.length; i++) {
@@ -1460,45 +1971,39 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       const pi = paramNames.indexOf(n);
       vals.push(pi !== -1 ? args[pi] : inst.vars[n]);
     }
-    vals.push(helpers[0], helpers[1], helpers[2]);
+    vals.push(helpers[0], helpers[1], helpers[2], helpers[3]);
     for (const n of c.externs) vals.push(externs[n]);
     try {
       const out = c.staticFn
         ? c.staticFn(inst.vars, args, helpers, externs)
         : fn.apply(null, vals);
-      if (out) {
-        let changed = 0;
-        for (let i = 0; i < storeNames.length; i++) {
-          const name = storeNames[i];
-          if (inst.vars[name] !== out[i]) {
-            inst.vars[name] = out[i];
-            markDirty(inst, name);
-            changed++;
-          }
-        }
-        if (changed === 0 && storeNames.length > 0) {
-          if (emitDepth > 0) {
-            for (let i = 0; i < storeNames.length; i++) {
-              const v = inst.vars[storeNames[i]];
-              if (v !== null && typeof v === 'object') markDirty(inst, storeNames[i]);
-            }
-          } else {
-            markDirty(inst, '*');
-          }
-        }
-      }
+      applyStoreWriteback(inst, out);
     } catch (err) {
       console.error(`FOAR: error in effect ${inst.viewName}.${inst.state}.${eff.name || 'on_exit'}:`, err);
     }
   }
 
-  function invokeEffect(inst, effectName, argValue) {
+  function invokeEffect(inst, effectName, argValue, spreadArgs = false) {
     if (inst.disposed) return;
+    const argsList = spreadArgs
+      ? (Array.isArray(argValue) ? argValue : EMPTY_ARRAY)
+      : (argValue === undefined ? EMPTY_ARRAY : [argValue]);
     if (effectName && effectName.includes('.')) {
-      const [ctxName, efName] = effectName.split('.');
-      const ctx = contexts.get(ctxName);
+      const [prefix, efName] = effectName.split('.');
+      const reg = inst.regions.get(prefix);
+      if (reg) {
+        const rs = reg.states.get(reg.state);
+        const eff = rs?.effects?.find((e) => e.name === efName);
+        if (eff) {
+          callbacks.onEffect?.({ instanceKey: inst.key, viewName: `${inst.viewName}.${prefix}`, state: reg.state, effect: efName, arg: argValue });
+          runEffect(inst, eff, argsList, prefix);
+          invalidate();
+        }
+        return;
+      }
+      const ctx = contexts.get(prefix);
       if (ctx && typeof ctx.obj[efName] === 'function') {
-        ctx.obj[efName](argValue);
+        ctx.obj[efName](...argsList);
       }
       return;
     }
@@ -1513,12 +2018,72 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       effect: effectName,
       arg: argValue,
     });
-    runEffect(inst, eff, argValue === undefined ? [] : [argValue]);
+    runEffect(inst, eff, argsList);
     invalidate();
   }
 
-  function mountInstance(inst) {
+  // Compact DOM factory helpers for AOT-compiled static render trees (`staticProgram.factories`)
+  const directFactoryHelpers = {
+    leaf(inst, tag, cls, txtExpr, isBtn) {
+      const el = doc.createElement(tag);
+      el.className = cls;
+      if (isBtn) el.type = 'button';
+      if (txtExpr == null) return { el, deps: EMPTY_SET, update: NOOP, dispose: NOOP };
+      const lit = staticStringLiteral(txtExpr);
+      if (lit !== null) {
+        el.textContent = lit;
+        return { el, deps: EMPTY_SET, update: NOOP, dispose: NOOP };
+      }
+      const fn = inst.meta.compile(txtExpr);
+      const deps = exprDeps(txtExpr);
+      let last = safeEval(fn, inst.vars, EMPTY_LOCALS, txtExpr);
+      el.textContent = last ?? '';
+      return {
+        el,
+        deps,
+        update(changes) {
+          if (changes && !needsUpdate(deps, changes)) return;
+          const v = safeEval(fn, inst.vars, EMPTY_LOCALS, txtExpr);
+          if (v !== last) { last = v; el.textContent = v ?? ''; }
+        },
+        dispose: NOOP,
+      };
+    },
+    box(inst, tag, cls, kids, isBtn) {
+      const el = doc.createElement(tag);
+      el.className = cls;
+      if (isBtn) el.type = 'button';
+      for (let i = 0; i < kids.length; i++) appendBlock(el, kids[i]);
+      const deps = blockDeps(kids);
+      return {
+        el,
+        deps,
+        update(changes) {
+          if (changes && !needsUpdate(deps, changes)) return;
+          for (let i = 0; i < kids.length; i++) kids[i].update(changes);
+        },
+        dispose() { for (let i = 0; i < kids.length; i++) kids[i].dispose(); },
+      };
+    },
+  };
+
+  function mountInstance(inst, isRoot = false, hasHostAttrs = false) {
     const meta = inst.meta;
+    const wrapperless = !isRoot && inst.decl.wrapperless === true && !badges && !hasHostAttrs && !(inst.decl.animations && inst.decl.animations.length);
+    if (wrapperless) {
+      inst.isWrapperless = true;
+      inst.range = createRange(`v:${inst.viewName}`);
+      inst.host = null;
+      inst.hostBindings = EMPTY_ARRAY;
+      mountState(inst);
+      // Fire initial region onEnter hooks
+      for (const [rName, reg] of inst.regions) {
+        const rs = reg.states.get(reg.state);
+        if (rs?.onEnter) runEffect(inst, rs.onEnter, [], rName);
+      }
+      return inst.range;
+    }
+
     const { el: host, claimed } = claim('div');
     if (!claimed) {
       host.className = meta.hostClassName;
@@ -1554,6 +2119,10 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       inst.hostBindings = EMPTY_ARRAY;
     }
     mountState(inst);
+    for (const [rName, reg] of inst.regions) {
+      const rs = reg.states.get(reg.state);
+      if (rs?.onEnter) runEffect(inst, rs.onEnter, [], rName);
+    }
     leaveHydrate();
     return host;
   }
@@ -1561,21 +2130,89 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   function mountState(inst) {
     const st = inst.meta.states.get(inst.state) || (inst.meta.firstState && inst.meta.states.get(inst.meta.firstState.name));
     inst.mountedState = inst.state;
-    inst.host.setAttribute('data-state-name', inst.state);
+    inst.stateGen++;
+    inst.stateAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    if (inst.host) inst.host.setAttribute('data-state-name', inst.state);
     if (inst.badgeState) inst.badgeState.textContent = inst.state;
     if (st) {
-      const render = st.decl.render;
-      const len = render.length;
-      const blocks = new Array(len);
-      const host = inst.host;
-      for (let i = 0; i < len; i++) {
-        const b = mountNode(render[i], inst, EMPTY_ARRAY, EMPTY_LOCALS, idxStr(i));
-        blocks[i] = b;
-        if (!hydrating || b.el.parentNode !== host) host.appendChild(b.el);
+      // Bind typed state payload parameters into inst.vars
+      const sp = st.decl.params || EMPTY_ARRAY;
+      for (let i = 0; i < sp.length; i++) {
+        inst.vars[sp[i].name] = inst.statePayload[i];
+      }
+      if (sp.length && inst.meta.derived.length) computeDerived(inst);
+
+      const factory = !hydrating && staticProgram.factories?.[inst.viewName]?.[st.decl.name];
+      let blocks;
+      if (typeof factory === 'function') {
+        blocks = factory(directFactoryHelpers, inst);
+      } else {
+        const render = st.decl.render;
+        const len = render.length;
+        blocks = new Array(len);
+        for (let i = 0; i < len; i++) {
+          blocks[i] = mountNode(render[i], inst, EMPTY_ARRAY, EMPTY_LOCALS, idxStr(i));
+        }
+      }
+      if (inst.isWrapperless) {
+        if (blocks.length === 1 && blocks[0] && blocks[0].el && !blocks[0].isRange && blocks[0].el.nodeType === 1) {
+          addClasses(blocks[0].el, `f4-view-${inst.viewName}`);
+        }
+        inst.range.blocks = blocks;
+        if (!hydrating) {
+          const parent = inst.range.end.parentNode;
+          if (parent) {
+            for (let i = 0; i < blocks.length; i++) insertBlockBefore(parent, blocks[i], inst.range.end);
+          }
+        }
+      } else {
+        const host = inst.host;
+        for (let i = 0; i < blocks.length; i++) appendBlock(host, blocks[i]);
       }
       inst.blocks = blocks;
+
+      // State-level declarative `a11y { ... }` block
+      const a11y = st.decl.a11y;
+      if (a11y) {
+        if (a11y.restoreFocus) inst._prevFocus = doc.activeElement;
+        if (inst.host) {
+          if (a11y.role) inst.host.setAttribute('role', a11y.role);
+          if (a11y.modal) inst.host.setAttribute('aria-modal', 'true');
+          if (a11y.busy !== undefined) inst.host.setAttribute('aria-busy', String(Boolean(a11y.busy)));
+          if (a11y.label) {
+            const lbl = safeEval(inst.meta.compile(a11y.label), inst.vars, EMPTY_LOCALS, a11y.label);
+            setAttr(inst.host, 'aria-label', lbl);
+          }
+        }
+        if (a11y.announce) {
+          const msg = safeEval(inst.meta.compile(a11y.announce), inst.vars, EMPTY_LOCALS, a11y.announce);
+          if (msg) announce(msg, a11y.live || 'polite');
+        }
+        if (a11y.focus) {
+          const tgt = a11y.focus;
+          queueMicrotask(() => { if (!destroyed && !inst.disposed) focus(tgt); });
+        }
+      }
+
+      // First-class state-scoped reactive subscriptions (`on_interval` / `subscribe`)
+      const gen = inst.stateGen;
+      for (const sub of st.decl.subscriptions || EMPTY_ARRAY) {
+        const srcFn = inst.meta.compile(sub.sourceExpr);
+        attachSubscription(
+          sub,
+          (expr) => safeEval(srcFn, inst.vars, EMPTY_LOCALS, expr),
+          (args) => {
+            if (!destroyed && !inst.disposed && inst.stateGen === gen) {
+              runEffect(inst, sub.body, args);
+              invalidate();
+            }
+          },
+          inst.stateCleanups,
+        );
+      }
     } else {
       inst.blocks = EMPTY_ARRAY;
+      if (inst.isWrapperless) inst.range.blocks = EMPTY_ARRAY;
     }
     if (st && st.decl.onEnter) {
       const prevState = inst.state;
@@ -1587,15 +2224,43 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   }
 
   function unmountState(inst) {
+    inst.stateGen++;
+    if (inst.stateAbort) {
+      try { inst.stateAbort.abort(); } catch {}
+      inst.stateAbort = null;
+    }
+    if (inst.stateCleanups.length) {
+      for (const clean of inst.stateCleanups) {
+        try { clean(); } catch {}
+      }
+      inst.stateCleanups.length = 0;
+    }
     const prevSt = inst.mountedState ? inst.meta.states.get(inst.mountedState) : null;
     if (prevSt && prevSt.decl.onUnmount) {
       runEffect(inst, prevSt.decl.onUnmount, []);
     }
+    if (prevSt?.decl.a11y) {
+      if (inst.host) {
+        if (prevSt.decl.a11y.role) inst.host.removeAttribute('role');
+        if (prevSt.decl.a11y.modal) inst.host.removeAttribute('aria-modal');
+        if (prevSt.decl.a11y.busy !== undefined) inst.host.removeAttribute('aria-busy');
+        if (prevSt.decl.a11y.label) inst.host.removeAttribute('aria-label');
+      }
+      if (prevSt.decl.a11y.restoreFocus && inst._prevFocus?.isConnected && typeof inst._prevFocus.focus === 'function') {
+        const pf = inst._prevFocus;
+        inst._prevFocus = null;
+        queueMicrotask(() => { if (pf.isConnected) pf.focus(); });
+      }
+    }
     for (const b of inst.blocks) {
       b.dispose();
-      b.el.remove();
+      removeBlock(b);
     }
     inst.blocks = [];
+    if (inst.isWrapperless && inst.range) inst.range.blocks = EMPTY_ARRAY;
+    if (prevSt?.decl.params) {
+      for (const sp of prevSt.decl.params) delete inst.vars[sp.name];
+    }
   }
 
   function updateInstance(inst, globalChanges = null) {
@@ -1626,19 +2291,30 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       const fromState = inst.mountedState;
       const toState = inst.state;
       const edgeAnim = matchStateAnim(inst.decl.animations, fromState, toState);
+      const reduced = motionDisabled();
+      const morphBefore = !reduced ? snapshotMorphRects(inst.blocks) : null;
       inst.subtreeDirty = false;
-      if (edgeAnim?.exit) {
-        const spec = { preset: edgeAnim.exit, duration: edgeAnim.duration, easing: edgeAnim.easing };
-        for (const b of inst.blocks) runExitMotion(b.el, spec);
+      if (edgeAnim) {
+        const exitPreset = reduced ? (edgeAnim.reduced || null) : edgeAnim.exit;
+        if (exitPreset) {
+          const spec = { preset: exitPreset, duration: edgeAnim.duration, easing: edgeAnim.easing };
+          for (const el of collectBlockElements(inst.blocks)) runExitMotion(el, spec);
+        }
       }
       unmountState(inst);
       mountState(inst);
-      if (edgeAnim?.enter) {
-        const spec = { preset: edgeAnim.enter, duration: edgeAnim.duration, easing: edgeAnim.easing };
-        for (const b of inst.blocks) runEnterMotion(b.el, spec);
+      if (edgeAnim) {
+        const enterPreset = reduced ? (edgeAnim.reduced || null) : edgeAnim.enter;
+        if (enterPreset) {
+          const spec = { preset: enterPreset, duration: edgeAnim.duration, easing: edgeAnim.easing };
+          for (const el of collectBlockElements(inst.blocks)) runEnterMotion(el, spec);
+        }
+      }
+      if (morphBefore && morphBefore.size > 0) {
+        applyMorphFlip(inst.blocks, morphBefore, edgeAnim?.duration || 220, EASING_ALIASES[edgeAnim?.easing] || edgeAnim?.easing || 'cubic-bezier(0.22, 1, 0.36, 1)');
       }
       // freshly mounted blocks already reflect current vars
-      runBindings(inst.hostBindings, inst.vars, EMPTY_LOCALS);
+      if (inst.hostBindings.length) runBindings(inst.hostBindings, inst.vars, EMPTY_LOCALS);
       return;
     }
     if (changes && changes.size > 0 && inst.hostBindings.length > 0) {
@@ -1651,6 +2327,17 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
 
   function disposeInstance(inst) {
     if (inst.disposed) return;
+    inst.stateGen++;
+    if (inst.stateAbort) {
+      try { inst.stateAbort.abort(); } catch {}
+      inst.stateAbort = null;
+    }
+    if (inst.stateCleanups.length) {
+      for (const clean of inst.stateCleanups) {
+        try { clean(); } catch {}
+      }
+      inst.stateCleanups.length = 0;
+    }
     const activeSt = inst.mountedState ? inst.meta.states.get(inst.mountedState) : null;
     if (activeSt && activeSt.decl.onUnmount) {
       runEffect(inst, activeSt.decl.onUnmount, []);
@@ -1668,6 +2355,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   function mountNode(node, inst, localNames, locals, path) {
     if (viewMap.has(node.tag)) return mountSubView(node, inst, localNames, locals, path);
     if (node.tag === 'List') return mountList(node, inst, localNames, locals, path);
+    if (node.tag === 'VirtualList') return mountVirtualList(node, inst, localNames, locals, path);
     if (node.tag === 'If') return mountIf(node, inst, localNames, locals, path);
     if (node.tag === 'Match') return mountMatch(node, inst, localNames, locals, path);
     if (node.tag === 'Router') return mountRouter(node, inst, localNames, locals, path);
@@ -1687,11 +2375,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
     enterHydrate(el, c.claimed);
     const children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/isl${i}`));
-    for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
+    for (const ch of children) appendBlock(el, ch);
     leaveHydrate();
     return {
       el,
-      update() { for (const ch of children) ch.update(); },
+      update(changes) { for (const ch of children) ch.update(changes); },
       dispose() { for (const ch of children) ch.dispose(); },
     };
   }
@@ -1710,18 +2398,50 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       : fn;
   }
 
-  function registerEvents(el, node, inst) {
+  // Invoke a handler spec: plain string `"Save"`, `{ handler: "Pick", args: ["id"] }`, or `{ inline: "(e) => ..." }`.
+  function makeEventRunner(spec, inst, localNames, locals) {
+    if (typeof spec === 'string') {
+      return (payload) => invokeEffect(inst, spec, payload);
+    }
+    if (spec && typeof spec === 'object') {
+      if (typeof spec.handler === 'string') {
+        const argFns = (spec.args || EMPTY_ARRAY).map((ex) => ({
+          expr: ex,
+          fn: localNames === EMPTY_ARRAY ? inst.meta.compile(ex) : compile(ex, inst.meta.varNames, localNames),
+        }));
+        return (payload) => {
+          const evaluated = argFns.map((a) => safeEval(a.fn, inst.vars, locals, a.expr));
+          if (evaluated.length === 0 && payload !== undefined) {
+            invokeEffect(inst, spec.handler, payload);
+          } else {
+            invokeEffect(inst, spec.handler, evaluated, true);
+          }
+        };
+      }
+      if (typeof spec.inline === 'string') {
+        const fn = localNames === EMPTY_ARRAY ? inst.meta.compile(spec.inline) : compile(spec.inline, inst.meta.varNames, localNames);
+        return (payload) => {
+          const res = safeEval(fn, inst.vars, locals, spec.inline);
+          if (typeof res === 'function') res(payload);
+          invalidate();
+        };
+      }
+    }
+    return NOOP;
+  }
+
+  function registerEvents(el, node, inst, localNames = EMPTY_ARRAY, locals = EMPTY_LOCALS) {
     let map = el[HANDLERS] || null;
     let cap = null;
     const evs = node.events;
     for (const evName in evs) {
-      const handlerName = evs[evName];
+      const spec = evs[evName];
       const { base, capture } = eventName(evName);
       const domType = EVENT_MAP[base];
       if (!domType) continue;
       if (node.tag === 'Link' && base === 'on_click' && !capture) continue; // Link's own click navigates, then runs it
       if (node.tag === 'Dialog' && base === 'on_close' && !capture) continue; // Escape → on_close (see 'Dialog')
-      const run = (payload) => invokeEffect(inst, handlerName, payload);
+      const run = makeEventRunner(spec, inst, localNames, locals);
       if (capture) {
         cap = cap || {};
         addHandler(cap, domType, (e) => run(foarEvent(e, el)));
@@ -1787,9 +2507,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       }
     }
     // Clickable non-controls are reachable and operable from the keyboard
-    // (WCAG 2.1.1): tabindex 0, role=button, Enter/Space activate.
+    // (WCAG 2.1.1): tabindex 0, role=button, Enter/Space activate — unless `interactive: false`.
     const tag = node.tag;
+    const interactiveOptOut = node.namedArgs.interactive !== undefined
+      && !safeEval(compile(node.namedArgs.interactive, inst.meta.varNames, localNames), inst.vars, locals, node.namedArgs.interactive);
     if (
+      !interactiveOptOut &&
       map?.click &&
       evs.on_click &&
       tag !== 'Button' &&
@@ -1799,7 +2522,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       tag !== 'Link' &&
       tag !== 'Checkbox' &&
       tag !== 'Slider' &&
-      tag !== 'RichText'
+      tag !== 'RichText' &&
+      tag !== 'Summary'
     ) {
       if (!el.hasAttribute('tabindex')) el.tabIndex = 0;
       if (!el.hasAttribute('role')) el.setAttribute('role', 'button');
@@ -1837,6 +2561,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       na.class !== undefined ||
       na.aria !== undefined ||
       na.data !== undefined ||
+      na.attrs !== undefined ||
       na.drag !== undefined ||
       dataAttrs !== null,
     );
@@ -1873,6 +2598,45 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         last: UNSET,
         live,
       });
+    const mountChildrenInto = (parentEl, claimed) => {
+      enterHydrate(parentEl, claimed);
+      const rawChildren = node.children;
+      const cLen = rawChildren.length;
+      const out = new Array(cLen);
+      for (let i = 0; i < cLen; i++) {
+        const ch = mountNode(rawChildren[i], inst, localNames, locals, `${path}/${idxStr(i)}`);
+        out[i] = ch;
+        appendBlock(parentEl, ch);
+      }
+      leaveHydrate();
+      return out;
+    };
+    const bindTextOrChildren = (parentEl, claimed, textExpr, fallbackText = null) => {
+      if (node.children.length > 0) {
+        children = mountChildrenInto(parentEl, claimed);
+      } else if (textExpr !== undefined) {
+        const lit = staticStringLiteral(textExpr);
+        if (lit !== null) {
+          if (!claimed) parentEl.textContent = lit;
+        } else if (claimed) {
+          bind(textExpr, (v) => { const s = v ?? ''; if (parentEl.textContent !== String(s)) parentEl.textContent = s; });
+        } else {
+          bind(textExpr, (v) => { parentEl.textContent = v ?? ''; });
+        }
+      } else if (fallbackText !== null && !claimed) {
+        parentEl.textContent = fallbackText;
+      }
+    };
+    const bindBoolAttr = (elRef, attrName, propName = attrName) => {
+      if (node.namedArgs[attrName] !== undefined) {
+        bind(node.namedArgs[attrName], (v) => {
+          const yes = Boolean(v);
+          if (propName in elRef) elRef[propName] = yes;
+          if (yes) elRef.setAttribute(attrName, '');
+          else elRef.removeAttribute(attrName);
+        });
+      }
+    };
     let el;
     let children = null;
     let onDispose = null;
@@ -1887,16 +2651,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         const c = claim(`h${lvl}`);
         el = c.el;
         if (!c.claimed) el.className = withCls(`f4-heading f4-h${lvl}`);
-        if (hm.textExpr !== undefined) {
-          const lit = staticStringLiteral(hm.textExpr);
-          if (lit !== null) {
-            if (!c.claimed) el.textContent = lit;
-          } else if (c.claimed) {
-            bind(hm.textExpr, (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
-          } else {
-            bind(hm.textExpr, (v) => { el.textContent = v ?? ''; });
-          }
-        }
+        bindTextOrChildren(el, c.claimed, hm.textExpr);
         break;
       }
       case 'Text': {
@@ -1904,17 +2659,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         el = c.el;
         const clickable = Boolean(node.events.on_click || node.events.on_double_click);
         if (!c.claimed) el.className = withCls(clickable ? 'f4-text f4-clickable' : 'f4-text');
-        const arg0 = node.args[0];
-        if (arg0) {
-          const lit = staticStringLiteral(arg0);
-          if (lit !== null) {
-            if (!c.claimed) el.textContent = lit;
-          } else if (c.claimed) {
-            bind(arg0, (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
-          } else {
-            bind(arg0, (v) => { el.textContent = v ?? ''; });
-          }
-        }
+        bindTextOrChildren(el, c.claimed, node.args[0]);
         break;
       }
       case 'Button': {
@@ -1924,19 +2669,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           el.className = withCls('f4-button');
           el.type = 'button';
         }
-        const arg0 = node.args[0];
-        if (arg0) {
-          const lit = staticStringLiteral(arg0);
-          if (lit !== null) {
-            if (!c.claimed) el.textContent = lit;
-          } else if (c.claimed) {
-            bind(arg0, (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
-          } else {
-            bind(arg0, (v) => { el.textContent = v ?? ''; });
-          }
-        } else if (!c.claimed) {
-          el.textContent = 'Button';
+        if (node.namedArgs.type !== undefined) {
+          bind(node.namedArgs.type, (v) => { el.type = v ? String(v) : 'button'; });
         }
+        const textExpr = node.namedArgs.text !== undefined ? node.namedArgs.text : node.args[0];
+        const fallback = node.namedArgs.label === undefined && node.namedArgs.title === undefined ? 'Button' : null;
+        bindTextOrChildren(el, c.claimed, textExpr, fallback);
         break;
       }
       case 'Link': {
@@ -1955,22 +2693,27 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
             setAttr(el, 'aria-current', active ? 'page' : null);
           }, true);
         }
+        if (node.namedArgs.target !== undefined) {
+          bind(node.namedArgs.target, (v) => {
+            setAttr(el, 'target', v);
+            if (v === '_blank' && node.namedArgs.rel === undefined) el.setAttribute('rel', 'noopener noreferrer');
+          });
+        }
+        if (node.namedArgs.rel !== undefined) bind(node.namedArgs.rel, (v) => setAttr(el, 'rel', v));
         if (node.children.length > 0) {
-          enterHydrate(el, c.claimed);
-          children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${idxStr(i)}`));
-          for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
-          leaveHydrate();
+          children = mountChildrenInto(el, c.claimed);
         } else if (node.args[1] !== undefined) {
           bind(node.args[1], (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
         } else if (hrefExpr !== undefined) {
           bind(hrefExpr, (v) => { const s = v ?? ''; if (el.textContent !== String(s)) el.textContent = s; });
         }
+        const clickRunner = node.events.on_click ? makeEventRunner(node.events.on_click, inst, localNames, locals) : null;
         const navClick = (e) => {
           if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return false;
-          if (/^https?:\/\//.test(currentHref) || currentHref.startsWith('mailto:')) return false;
+          if (/^https?:\/\//.test(currentHref) || currentHref.startsWith('mailto:') || el.getAttribute('target') === '_blank') return false;
           e.preventDefault();
           applyRoute(currentHref, replaceNav ? 'replace' : 'push');
-          if (node.events.on_click) invokeEffect(inst, node.events.on_click);
+          if (clickRunner) clickRunner(foarEvent(e, el));
         };
         el[HANDLERS] = { click: navClick };
         break;
@@ -1980,7 +2723,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         el = c.el;
         if (!c.claimed) {
           el.className = withCls('f4-input');
-          el.type = node.namedArgs.secure !== undefined ? 'password' : 'text';
+          el.type = 'text';
+        }
+        if (node.namedArgs.type !== undefined) {
+          bind(node.namedArgs.type, (v) => { el.type = v ? String(v) : 'text'; });
+        } else if (node.namedArgs.secure !== undefined) {
+          bind(node.namedArgs.secure, (v) => { el.type = v ? 'password' : 'text'; });
         }
         const valueExpr = node.namedArgs.value !== undefined ? node.namedArgs.value : node.args[0];
         if (valueExpr !== undefined) {
@@ -1992,6 +2740,12 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (node.namedArgs.placeholder !== undefined) {
           bind(node.namedArgs.placeholder, (v) => { el.placeholder = v ?? ''; });
         }
+        for (const attr of ['name', 'maxlength', 'minlength', 'pattern', 'autocomplete', 'accept', 'min', 'max', 'step']) {
+          if (node.namedArgs[attr] !== undefined) bind(node.namedArgs[attr], (v) => setAttr(el, attr, v == null ? null : String(v)));
+        }
+        bindBoolAttr(el, 'readonly', 'readOnly');
+        bindBoolAttr(el, 'required', 'required');
+        bindBoolAttr(el, 'multiple', 'multiple');
         break;
       }
       case 'TextArea': {
@@ -2008,6 +2762,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (node.namedArgs.placeholder !== undefined) {
           bind(node.namedArgs.placeholder, (v) => { el.placeholder = v ?? ''; });
         }
+        for (const attr of ['name', 'rows', 'cols', 'maxlength']) {
+          if (node.namedArgs[attr] !== undefined) bind(node.namedArgs[attr], (v) => setAttr(el, attr, v == null ? null : String(v)));
+        }
+        bindBoolAttr(el, 'readonly', 'readOnly');
+        bindBoolAttr(el, 'required', 'required');
         break;
       }
       case 'Checkbox': {
@@ -2023,6 +2782,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
             if (el.checked !== ch) el.checked = ch;
           }, true);
         }
+        if (node.namedArgs.indeterminate !== undefined) {
+          bind(node.namedArgs.indeterminate, (v) => { el.indeterminate = Boolean(v); }, true);
+        }
+        if (node.namedArgs.name !== undefined) bind(node.namedArgs.name, (v) => setAttr(el, 'name', v));
+        bindBoolAttr(el, 'required', 'required');
         break;
       }
       case 'RichText': {
@@ -2091,6 +2855,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           });
         }
         if (node.namedArgs.alt !== undefined) bind(node.namedArgs.alt, (v) => { el.alt = v ?? ''; });
+        for (const [n, a] of [['width', 'width'], ['height', 'height'], ['referrer_policy', 'referrerpolicy'], ['crossorigin', 'crossorigin']]) {
+          if (node.namedArgs[n] !== undefined) bind(node.namedArgs[n], (v) => setAttr(el, a, v == null ? null : String(v)));
+        }
         break;
       }
       case 'Spinner': {
@@ -2117,27 +2884,45 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         const c = claim('div');
         el = c.el;
         if (!c.claimed) el.className = withCls('f4-host');
-        enterHydrate(el, c.claimed);
-        children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${idxStr(i)}`));
-        for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
-        leaveHydrate();
+        if (node.children.length > 0) children = mountChildrenInto(el, c.claimed);
         break;
       }
-      case 'Video': {
-        const c = claim('video');
+      case 'Video':
+      case 'Audio': {
+        const isVideo = node.tag === 'Video';
+        const c = claim(isVideo ? 'video' : 'audio');
         el = c.el;
-        if (!c.claimed) el.className = withCls('f4-video');
+        if (!c.claimed) el.className = withCls(isVideo ? 'f4-video' : 'f4-audio');
         const srcExpr = node.namedArgs.src !== undefined ? node.namedArgs.src : node.args[0];
         if (srcExpr !== undefined) bind(srcExpr, (v) => setAttr(el, 'src', safeUrl(v, true)));
-        if (node.namedArgs.poster !== undefined) bind(node.namedArgs.poster, (v) => setAttr(el, 'poster', safeUrl(v, true)));
+        if (node.namedArgs.src_object !== undefined) {
+          bind(node.namedArgs.src_object, (v) => { el.srcObject = v ?? null; });
+        }
+        if (isVideo && node.namedArgs.poster !== undefined) bind(node.namedArgs.poster, (v) => setAttr(el, 'poster', safeUrl(v, true)));
         if (node.namedArgs.preload !== undefined) bind(node.namedArgs.preload, (v) => setAttr(el, 'preload', v));
-        for (const name of ['controls', 'autoplay', 'loop', 'muted', 'playsinline']) {
+        if (isVideo) {
+          for (const d of ['width', 'height']) {
+            if (node.namedArgs[d] !== undefined) bind(node.namedArgs[d], (v) => setAttr(el, d, v == null ? null : String(v)));
+          }
+        }
+        for (const name of isVideo ? ['controls', 'autoplay', 'loop', 'muted', 'playsinline'] : ['controls', 'autoplay', 'loop', 'muted']) {
           if (node.namedArgs[name] !== undefined) bind(node.namedArgs[name], (v) => {
             const yes = Boolean(v);
             const prop = name === 'playsinline' ? 'playsInline' : name;
             el[prop] = yes;
             if (yes) el.setAttribute(name, ''); else el.removeAttribute(name);
           });
+        }
+        break;
+      }
+      case 'Iframe': {
+        const c = claim('iframe');
+        el = c.el;
+        if (!c.claimed) el.className = withCls('f4-iframe');
+        const srcExpr = node.namedArgs.src !== undefined ? node.namedArgs.src : node.args[0];
+        if (srcExpr !== undefined) bind(srcExpr, (v) => setAttr(el, 'src', safeUrl(v)));
+        for (const attr of ['srcdoc', 'sandbox', 'allow', 'loading', 'width', 'height']) {
+          if (node.namedArgs[attr] !== undefined) bind(node.namedArgs[attr], (v) => setAttr(el, attr, v == null ? null : String(v)));
         }
         break;
       }
@@ -2157,28 +2942,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         break;
       }
       case 'Svg': {
-        const c = claim('svg', 'http://www.w3.org/2000/svg');
+        const c = claim('svg', SVG_NS);
         el = c.el;
         if (!c.claimed) {
           el.setAttribute('class', withCls('f4-svg'));
-          el.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+          el.setAttribute('xmlns', SVG_NS);
         }
-        for (const [name, attr] of [['view_box', 'viewBox'], ['width', 'width'], ['height', 'height'], ['preserve_aspect_ratio', 'preserveAspectRatio']]) {
-          if (node.namedArgs[name] !== undefined) bind(node.namedArgs[name], (v) => setAttr(el, attr, v));
+        for (const [name, attr] of [['view_box', 'viewBox'], ['width', 'width'], ['height', 'height'], ['preserve_aspect_ratio', 'preserveAspectRatio'], ['fill', 'fill'], ['stroke', 'stroke'], ['stroke_width', 'stroke-width']]) {
+          if (node.namedArgs[name] !== undefined) bind(node.namedArgs[name], (v) => setAttr(el, attr, v == null ? null : String(v)));
         }
+        if (node.children.length > 0) children = mountChildrenInto(el, c.claimed);
         break;
       }
       case 'Dialog': {
-        // A modal on the native <dialog>: showModal() gives the focus trap, the
-        // inert page behind it, aria-modal and focus restore on close. `open:`
-        // is the source of truth; Escape or backdrop click asks the app to close (on_close).
         const c = claim('dialog');
         el = c.el;
         if (!c.claimed) el.className = withCls('f4-dialog');
-        enterHydrate(el, c.claimed);
-        children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${idxStr(i)}`));
-        for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
-        leaveHydrate();
+        children = mountChildrenInto(el, c.claimed);
         const dialog = el;
         let wantOpen = node.namedArgs.open === undefined;
         let opener = null;
@@ -2210,16 +2990,16 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         };
         if (node.namedArgs.open !== undefined) bind(node.namedArgs.open, (v) => { wantOpen = Boolean(v); sync(); });
         else sync();
-        const onClose = node.events.on_close;
+        const closeRunner = node.events.on_close ? makeEventRunner(node.events.on_close, inst, localNames, locals) : null;
         dialog.addEventListener('cancel', (e) => {
           e.preventDefault();
-          if (onClose) invokeEffect(inst, onClose);
+          if (closeRunner) closeRunner();
         });
         dialog.addEventListener('click', (e) => {
-          if (e.target !== dialog || !onClose || e.detail === 0) return;
+          if (e.target !== dialog || !closeRunner || e.detail === 0) return;
           const r = dialog.getBoundingClientRect?.();
           if (r && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) {
-            invokeEffect(inst, onClose);
+            closeRunner();
           }
         });
         onDispose = () => {
@@ -2235,20 +3015,21 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         const c = claim('form');
         el = c.el;
         if (!c.claimed) el.className = withCls('f4-form');
-        enterHydrate(el, c.claimed);
-        children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${idxStr(i)}`));
-        for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
-        leaveHydrate();
+        for (const attr of ['action', 'method']) {
+          if (node.namedArgs[attr] !== undefined) bind(node.namedArgs[attr], (v) => setAttr(el, attr, attr === 'action' ? safeUrl(v) : v));
+        }
+        bindBoolAttr(el, 'novalidate', 'noValidate');
+        children = mountChildrenInto(el, c.claimed);
         break;
       }
       case 'Select': {
         const c = claim('select');
         el = c.el;
         if (!c.claimed) el.className = withCls('f4-select');
-        enterHydrate(el, c.claimed);
-        children = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${idxStr(i)}`));
-        for (const ch of children) if (ch.el.parentNode !== el) el.appendChild(ch.el);
-        leaveHydrate();
+        if (node.namedArgs.name !== undefined) bind(node.namedArgs.name, (v) => setAttr(el, 'name', v));
+        bindBoolAttr(el, 'multiple', 'multiple');
+        bindBoolAttr(el, 'required', 'required');
+        children = mountChildrenInto(el, c.claimed);
         const valueExpr = node.namedArgs.value !== undefined ? node.namedArgs.value : node.args[0];
         if (valueExpr !== undefined) {
           bind(valueExpr, (v) => {
@@ -2265,7 +3046,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         const valExpr = node.namedArgs.value !== undefined ? node.namedArgs.value : node.args[0];
         const lblExpr = node.namedArgs.value !== undefined ? (node.args[0] ?? valExpr) : (node.args[1] ?? node.args[0]);
         if (valExpr !== undefined) bind(valExpr, (v) => { el.value = v == null ? '' : String(v); });
-        if (lblExpr !== undefined) bind(lblExpr, (v) => { el.textContent = v ?? ''; });
+        if (node.namedArgs.selected !== undefined) bind(node.namedArgs.selected, (v) => { el.selected = Boolean(v); });
+        bindTextOrChildren(el, c.claimed, lblExpr);
         break;
       }
       case 'Slider': {
@@ -2278,6 +3060,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (node.namedArgs.min !== undefined) bind(node.namedArgs.min, (v) => setAttr(el, 'min', v == null ? null : String(v)));
         if (node.namedArgs.max !== undefined) bind(node.namedArgs.max, (v) => setAttr(el, 'max', v == null ? null : String(v)));
         if (node.namedArgs.step !== undefined) bind(node.namedArgs.step, (v) => setAttr(el, 'step', v == null ? null : String(v)));
+        if (node.namedArgs.name !== undefined) bind(node.namedArgs.name, (v) => setAttr(el, 'name', v));
         const valueExpr = node.namedArgs.value !== undefined ? node.namedArgs.value : node.args[0];
         if (valueExpr !== undefined) {
           bind(valueExpr, (v) => {
@@ -2301,22 +3084,60 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         const c = claim('div');
         el = c.el;
         if (!c.claimed) el.className = withCls(node.tag === 'Row' ? 'f4-row' : 'f4-column');
-        enterHydrate(el, c.claimed);
-        const rawChildren = node.children;
-        const cLen = rawChildren.length;
-        children = new Array(cLen);
-        for (let i = 0; i < cLen; i++) {
-          const ch = mountNode(rawChildren[i], inst, localNames, locals, `${path}/${idxStr(i)}`);
-          children[i] = ch;
-          if (!hydrating || ch.el.parentNode !== el) el.appendChild(ch.el);
-        }
-        leaveHydrate();
+        children = mountChildrenInto(el, c.claimed);
+        break;
+      }
+      case 'El': {
+        const rawTag = node.namedArgs.tag !== undefined
+          ? String(safeEval(compile(node.namedArgs.tag, vn, localNames), inst.vars, locals, node.namedArgs.tag) || 'div')
+          : 'div';
+        const safeTag = /^[a-z][a-z0-9-]*$/i.test(rawTag) ? rawTag.toLowerCase() : 'div';
+        const c = claim(safeTag);
+        el = c.el;
+        if (!c.claimed && scCls) el.className = scCls;
+        bindTextOrChildren(el, c.claimed, node.args[0]);
         break;
       }
       default: {
-        const c = claim('div');
-        el = c.el;
-        if (!c.claimed) el.textContent = `[Unknown element: ${node.tag}]`;
+        if (SEMANTIC_LEAF_TAGS[node.tag]) {
+          const [htmlTag, baseCls] = SEMANTIC_LEAF_TAGS[node.tag];
+          const c = claim(htmlTag);
+          el = c.el;
+          if (!c.claimed) el.className = withCls(baseCls);
+          if (node.tag === 'Label') {
+            const fExpr = node.namedArgs.for !== undefined ? node.namedArgs.for : node.namedArgs.html_for;
+            if (fExpr !== undefined) bind(fExpr, (v) => setAttr(el, 'for', v));
+          } else if (node.tag === 'Th' || node.tag === 'Td') {
+            for (const attr of ['colspan', 'rowspan', 'scope']) {
+              if (node.namedArgs[attr] !== undefined) bind(node.namedArgs[attr], (v) => setAttr(el, attr, v == null ? null : String(v)));
+            }
+          }
+          bindTextOrChildren(el, c.claimed, node.args[0]);
+        } else if (SEMANTIC_BOX_TAGS[node.tag]) {
+          const [htmlTag, baseCls] = SEMANTIC_BOX_TAGS[node.tag];
+          const c = claim(htmlTag);
+          el = c.el;
+          if (!c.claimed) el.className = withCls(baseCls);
+          if (node.tag === 'Details' && node.namedArgs.open !== undefined) {
+            bind(node.namedArgs.open, (v) => { el.open = Boolean(v); });
+          }
+          children = mountChildrenInto(el, c.claimed);
+        } else if (SVG_CHILD_TAGS[node.tag]) {
+          const svgTag = SVG_CHILD_TAGS[node.tag];
+          const c = claim(svgTag, SVG_NS);
+          el = c.el;
+          if (!c.claimed && scCls) el.setAttribute('class', scCls);
+          for (const k in node.namedArgs) {
+            const attr = SVG_ATTR_MAP[k];
+            if (attr) bind(node.namedArgs[k], (v) => setAttr(el, attr, v == null ? null : String(v)));
+          }
+          if (node.tag === 'SvgText') bindTextOrChildren(el, c.claimed, node.args[0]);
+          else if (node.children.length > 0) children = mountChildrenInto(el, c.claimed);
+        } else {
+          const c = claim('div');
+          el = c.el;
+          if (!c.claimed) el.textContent = `[Unknown element: ${node.tag}]`;
+        }
       }
     }
 
@@ -2397,14 +3218,30 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         bind(na.data, (obj) => {
           const keys = obj && typeof obj === 'object' ? Object.keys(obj) : [];
           for (const k of prev) if (!keys.includes(k)) removeAttr(el, prefixedAttr('data', k));
-          for (const k of keys) setAttr(el, prefixedAttr('data', k), obj[k]);
+          for (const k of keys) setDataAttr(el, prefixedAttr('data', k), obj[k]);
+          prev = keys;
+        });
+      }
+      if (na.attrs !== undefined) {
+        let prev = [];
+        bind(na.attrs, (obj) => {
+          const keys = obj && typeof obj === 'object' ? Object.keys(obj) : [];
+          for (const k of prev) if (!keys.includes(k)) removeAttr(el, k);
+          for (const k of keys) {
+            const name = String(k).toLowerCase();
+            if (!/^[a-z][a-z0-9:_-]*$/.test(name) || name.startsWith('on')) continue;
+            let val = obj[k];
+            if (name === 'href' || name === 'src') val = safeUrl(val, name === 'src');
+            if (val === undefined || val === null || val === false) el.removeAttribute(name);
+            else el.setAttribute(name, val === true ? '' : String(val));
+          }
           prev = keys;
         });
       }
       if (plan.dataAttrs) {
         for (let i = 0; i < plan.dataAttrs.length; i++) {
           const [attrName, argExpr] = plan.dataAttrs[i];
-          bind(argExpr, (v) => setAttr(el, attrName, v));
+          bind(argExpr, (v) => setDataAttr(el, attrName, v));
         }
       }
       if (na.drag !== undefined) {
@@ -2417,21 +3254,55 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         }));
       }
     }
+    // Element `#ref_name` / `ref:` registration
+    const refName = node.refName || null;
+    if (refName) {
+      refs.set(refName, el);
+      if (el.dataset) el.dataset.f4Ref = refName;
+    }
+    // `.morph(id)` shared-element FLIP identity
+    if (node.morphId !== undefined && node.morphId !== null) {
+      bind(node.morphId, (v) => {
+        if (v == null || v === '') delete el.dataset.f4Morph;
+        else el.dataset.f4Morph = String(v);
+      });
+    }
     let hostName = null;
+    let hostProps = undefined;
+    let hostMounted = false;
+    const shallowEq = (a, b) => {
+      if (Object.is(a, b)) return true;
+      if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+      const ka = Object.keys(a), kb = Object.keys(b);
+      if (ka.length !== kb.length) return false;
+      for (let i = 0; i < ka.length; i++) if (!Object.is(a[ka[i]], b[ka[i]])) return false;
+      return true;
+    };
     if (node.tag === 'Host') {
       const hostExpr = na.name !== undefined ? na.name : na.ref !== undefined ? na.ref : na.id;
+      const propsExpr = na.props;
+      if (propsExpr !== undefined) {
+        bind(propsExpr, (v) => {
+          const same = hostMounted && shallowEq(hostProps, v);
+          hostProps = v;
+          if (hostMounted && hostName && !same) {
+            callbacks.onUpdate?.(el, { instanceKey: inst.key, viewName: inst.viewName, path, name: hostName, props: hostProps });
+          }
+        });
+      }
       if (hostExpr !== undefined) {
-        const hostInfo = { instanceKey: inst.key, viewName: inst.viewName, path };
         bind(hostExpr, (v) => {
           const next = v == null || v === '' ? null : String(v);
           if (hostName === next) return;
-          clearHost(hostName, el, hostInfo);
+          const info = { instanceKey: inst.key, viewName: inst.viewName, path, props: hostProps };
+          clearHost(hostName, el, info);
           hostName = next;
-          setHost(hostName, el, hostInfo);
+          setHost(hostName, el, info);
+          hostMounted = Boolean(hostName);
         });
       }
     }
-    if (plan.hasEvents) registerEvents(el, node, inst);
+    if (plan.hasEvents) registerEvents(el, node, inst, localNames, locals);
     if (bindings.length > 0) {
       runBindings(bindings, inst.vars, locals);
       if (flushStyle) flushStyle();
@@ -2457,7 +3328,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       ? (isDefaultScope ? inst.meta.compile(na.exit) : compile(na.exit, vn, localNames))
       : null;
 
-    if (!children && bindings.length === 0 && node.tag !== 'Host' && !onDispose && !exitSpecFn) {
+    if (!children && bindings.length === 0 && node.tag !== 'Host' && !onDispose && !exitSpecFn && !refName) {
       return { el, deps: EMPTY_SET, update: NOOP, dispose: NOOP };
     }
 
@@ -2489,8 +3360,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       dispose() {
         if (exitSpecFn) runExitMotion(el, safeEval(exitSpecFn, inst.vars, locals, na.exit));
         if (onDispose) onDispose();
+        if (refName && refs.get(refName) === el) refs.delete(refName);
         if (children) for (const c of children) c.dispose();
-        if (node.tag === 'Host') clearHost(hostName, el, { instanceKey: inst.key, viewName: inst.viewName, path });
+        if (node.tag === 'Host') clearHost(hostName, el, { instanceKey: inst.key, viewName: inst.viewName, path, props: hostProps });
       },
     };
   }
@@ -2535,16 +3407,19 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
 
     const emitter = (event, payload) => {
-      const handlerName = node.events[`on_${event}`];
-      if (handlerName) invokeEffect(inst, handlerName, payload);
+      const spec = node.events[`on_${event}`];
+      if (spec) makeEventRunner(spec, inst, localNames, locals)(payload);
     };
     const slotCtx = node.children && node.children.length
       ? { nodes: node.children, inst, localNames, locals, path }
       : null;
     const child = createInstance(`${inst.key}/${path}`, childDecl, props, emitter, inst, slotCtx);
-    const el = mountInstance(child);
+    const mounted = mountInstance(child, false, hostAttrFns.length > 0);
+    const isRange = Boolean(child.isWrapperless);
+    const el = isRange ? mounted.start : mounted;
     let prevHostDataKeys = [];
     const applyHostAttrs = (changes) => {
+      if (isRange) return;
       for (let i = 0; i < hostAttrFns.length; i++) {
         const h = hostAttrFns[i];
         if (changes && !needsUpdate(h.deps, changes)) continue;
@@ -2552,45 +3427,44 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (h.name === 'data') {
           const keys = v && typeof v === 'object' ? Object.keys(v) : [];
           for (const k of prevHostDataKeys) if (!keys.includes(k)) removeAttr(el, prefixedAttr('data', k));
-          for (const k of keys) setAttr(el, prefixedAttr('data', k), v[k]);
+          for (const k of keys) setDataAttr(el, prefixedAttr('data', k), v[k]);
           prevHostDataKeys = keys;
         } else {
-          setAttr(el, prefixedAttr('data', h.name.slice(5)), v);
+          setDataAttr(el, prefixedAttr('data', h.name.slice(5)), v);
         }
       }
     };
     if (hostAttrFns.length) applyHostAttrs(null);
 
-    return {
-      el,
-      propDeps: subViewDeps,
-      update(changes) {
-        if (hostAttrFns.length) applyHostAttrs(changes);
-        const forceObjectProps = Boolean(changes && (changes === STAR_SET || changes.has('*')));
-        for (let i = 0; i < propFns.length; i++) {
-          const p = propFns[i];
-          if (changes && !needsUpdate(p.deps, changes)) continue;
-          const v = propValue(child.meta, p.name, safeEval(p.fn, inst.vars, locals, p.expr));
-          if (v !== child.vars[p.name] || (forceObjectProps && v !== null && typeof v === 'object')) {
-            child.vars[p.name] = v;
-            markDirty(child, p.name);
-          }
+    const block = isRange
+      ? { isRange: true, start: mounted.start, end: mounted.end, _frag: mounted._frag, get blocks() { return child.blocks; }, el }
+      : { el };
+    block.propDeps = subViewDeps;
+    block.update = (changes) => {
+      if (hostAttrFns.length) applyHostAttrs(changes);
+      const forceObjectProps = Boolean(changes && (changes === STAR_SET || changes.has('*')));
+      for (let i = 0; i < propFns.length; i++) {
+        const p = propFns[i];
+        if (changes && !needsUpdate(p.deps, changes)) continue;
+        const v = propValue(child.meta, p.name, safeEval(p.fn, inst.vars, locals, p.expr));
+        if (v !== child.vars[p.name] || (forceObjectProps && v !== null && typeof v === 'object')) {
+          child.vars[p.name] = v;
+          markDirty(child, p.name);
         }
-        if (
-          child.meta.impure ||
-          child.subtreeDirty ||
-          child.dirtyVars ||
-          child.mountedState !== child.state ||
-          (pendingGlobalForFlush && pendingGlobalForFlush.size > 0) ||
-          child.slotCtx
-        ) {
-          updateInstance(child, pendingGlobalForFlush);
-        }
-      },
-      dispose() {
-        disposeInstance(child);
-      },
+      }
+      if (
+        child.meta.impure ||
+        child.subtreeDirty ||
+        child.dirtyVars ||
+        child.mountedState !== child.state ||
+        (pendingGlobalForFlush && pendingGlobalForFlush.size > 0) ||
+        child.slotCtx
+      ) {
+        updateInstance(child, pendingGlobalForFlush);
+      }
     };
+    block.dispose = () => disposeInstance(child);
+    return block;
   }
 
   function childSlotName(ch, slotInst, slotLocalNames, slotLocals) {
@@ -2601,21 +3475,14 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     return v == null || v === '' ? 'default' : String(v);
   }
 
-  // Slot() / Slot(name: "header") { fallback }: projects caller's children
-  // into the child view while keeping them bound to the caller's scope & events.
+  // Wrapperless Slot() / Slot(name: "header") { fallback }: zero wrapper <div>s!
   function mountSlot(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-slot';
-      el.style.display = 'contents';
-    }
+    const range = createRange('slot');
     const nameExpr = node.namedArgs.name !== undefined ? node.namedArgs.name : node.args[0];
     const wanted = nameExpr !== undefined
       ? String(safeEval(compile(nameExpr, inst.meta.varNames, localNames), inst.vars, locals, nameExpr) ?? 'default')
       : 'default';
     let blocks = [];
-    enterHydrate(el, c.claimed);
     const ctx = inst.slotCtx;
     const projected = ctx
       ? ctx.nodes.filter((ch) => childSlotName(ch, ctx.inst, ctx.localNames, ctx.locals) === wanted)
@@ -2625,10 +3492,17 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     } else if (node.children && node.children.length > 0) {
       blocks = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/fallback/${i}`));
     }
-    for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
-    leaveHydrate();
+    if (!hydrating) {
+      for (const b of blocks) insertBlockBefore(range._frag, b, range.end);
+    }
+    range.blocks = blocks;
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() { return blocks; },
       update() {
         for (const b of blocks) b.update();
       },
@@ -2639,26 +3513,27 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Portal(target: "#modal-root") { ... }: renders children into another DOM
-  // container (default: document.body) with full event delegation and cleanup.
+  // Portal(target: "#modal-root") { ... }: reactive target switching + zero anchor <div>!
   function mountPortal(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const anchor = c.el;
-    if (c.claimed && anchor.classList.contains('f4-portal')) {
-      anchor.textContent = '';
+    // During hydration, discard any server-rendered `.f4-portal` placeholder inside container
+    if (hydrating && hyCursor && hyCursor.classList?.contains('f4-portal')) {
+      const ssrPortal = hyCursor;
+      hyCursor = ssrPortal.nextElementSibling;
+      ssrPortal.remove();
     }
-    anchor.className = 'f4-portal-anchor';
-    anchor.style.display = 'none';
-
+    const anchor = doc.createComment('f4-portal');
     const targetExpr = node.namedArgs.target !== undefined ? node.namedArgs.target : node.args[0];
-    const selector = targetExpr !== undefined
-      ? safeEval(compile(targetExpr, inst.meta.varNames, localNames), inst.vars, locals, targetExpr)
-      : 'body';
-    const targetEl = (selector && selector !== 'body' ? doc.querySelector(String(selector)) : null) || doc.body || container;
+    const targetFn = targetExpr !== undefined ? compile(targetExpr, inst.meta.varNames, localNames) : null;
+    const resolveTarget = () => {
+      const selector = targetFn ? safeEval(targetFn, inst.vars, locals, targetExpr) : 'body';
+      const el = (selector && selector !== 'body' ? doc.querySelector(String(selector)) : null) || doc.body || container;
+      return { selector: String(selector || 'body'), el };
+    };
+    let curTarget = resolveTarget();
     const portalRoot = doc.createElement('div');
     portalRoot.className = 'f4-portal-root';
-    portalRoot.dataset.portalTarget = String(selector || 'body');
-    targetEl.appendChild(portalRoot);
+    portalRoot.dataset.portalTarget = curTarget.selector;
+    curTarget.el.appendChild(portalRoot);
 
     listen(portalRoot);
 
@@ -2666,12 +3541,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     const wasHydrating = hydrating;
     hydrating = false;
     const blocks = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/portal/${i}`));
-    for (const b of blocks) if (b.el.parentNode !== portalRoot) portalRoot.appendChild(b.el);
+    for (const b of blocks) appendBlock(portalRoot, b);
     hydrating = wasHydrating;
 
     return {
       el: anchor,
       update(changes) {
+        if (targetFn) {
+          const nextTarget = resolveTarget();
+          if (nextTarget.el !== curTarget.el) {
+            curTarget = nextTarget;
+            portalRoot.dataset.portalTarget = curTarget.selector;
+            curTarget.el.appendChild(portalRoot);
+          }
+        }
         for (const b of blocks) b.update(changes);
       },
       dispose() {
@@ -2682,15 +3565,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Catch { ... } Fallback { err => ... }: isolates runtime errors in its
-  // subtree and renders Fallback with `{ message, view }` without crashing siblings.
+  // Wrapperless Catch { ... } Fallback { err => ... }: zero wrapper <div>s!
   function mountCatch(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-catch';
-      el.style.display = 'contents';
-    }
+    const range = createRange('catch');
     let failed = false;
     let blocks = [];
     let fallbackLocals = null;
@@ -2699,7 +3576,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     function clearBlocks() {
       for (const b of blocks) {
         b.dispose();
-        b.el.remove();
+        removeBlock(b);
       }
       blocks = [];
     }
@@ -2712,21 +3589,30 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       if (!node.elseChildren || !node.elseChildren.length) return;
       fallbackLocals = Object.create(locals || null);
       if (node.fallbackBinding) fallbackLocals[node.fallbackBinding] = errObj;
+      const wasHy = hydrating;
+      hydrating = false;
       blocks = node.elseChildren.map((ch, i) => mountNode(ch, inst, fbNames, fallbackLocals, `${path}/fallback/${i}`));
-      for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
+      hydrating = wasHy;
+      const parent = range.end.parentNode || range._frag;
+      for (const b of blocks) insertBlockBefore(parent, b, range.end);
     }
 
-    enterHydrate(el, c.claimed);
     catchDepth++;
     try {
       blocks = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/try/${i}`));
-      for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
+      if (!hydrating) {
+        for (const b of blocks) insertBlockBefore(range._frag, b, range.end);
+      }
     } catch (err) {
       catchDepth--;
-      leaveHydrate();
       showFallback(err);
       return {
-        el,
+        isRange: true,
+        start: range.start,
+        end: range.end,
+        _frag: range._frag,
+        el: range.start,
+        get blocks() { return blocks; },
         update(changes) {
           for (const b of blocks) b.update(changes);
         },
@@ -2737,10 +3623,14 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       };
     }
     catchDepth--;
-    leaveHydrate();
 
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() { return blocks; },
       update(changes) {
         if (failed) {
           for (const b of blocks) b.update(changes);
@@ -2773,17 +3663,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     return `n:${index}`;
   }
 
-  // If(cond) { children }: mounts children while cond is truthy. The wrapper
-  // is `display: contents`, so it does not affect layout.
-  // If(cond) { … } Else { … }: one branch is mounted at a time; switching
-  // branches swaps DOM, staying on one only updates its bindings.
+  // Wrapperless If(cond) { … } Else { … }: zero wrapper <div>s!
   function mountIf(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-if';
-      el.style.display = 'contents';
-    }
+    const range = createRange('if');
     const expr = node.args[0] !== undefined ? node.args[0] : 'false';
     const fn = compile(expr, inst.meta.varNames, localNames);
     const branches = [node.children, node.elseChildren || null];
@@ -2798,21 +3680,27 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       if (blocks) {
         for (const b of blocks) {
           b.dispose();
-          b.el.remove();
+          removeBlock(b);
         }
         blocks = null;
       }
       shown = want;
       if (want >= 0) {
-        if (first) enterHydrate(el, c.claimed);
         blocks = branches[want].map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${want ? 'else' : 'if'}${i}`));
-        for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
-        if (first) leaveHydrate();
+        if (!(first && hydrating)) {
+          const parent = range.end.parentNode || range._frag;
+          for (const b of blocks) insertBlockBefore(parent, b, range.end);
+        }
       }
     }
     update(true, null);
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() { return blocks || EMPTY_ARRAY; },
       update: (changes) => update(false, changes),
       dispose() {
         if (blocks) for (const b of blocks) b.dispose();
@@ -2821,16 +3709,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Match(value) { pattern => … }: the compiler made each arm's test an
-  // expression over `__m` (and the arm's binding). The first arm whose test
-  // holds is mounted; it is kept (and updated) until another arm wins.
+  // Wrapperless Match(value) { pattern => … }: zero wrapper <div>s!
   function mountMatch(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-match';
-      el.style.display = 'contents';
-    }
+    const range = createRange('match');
     const expr = node.args[0];
     const fn = compile(expr, inst.meta.varNames, localNames);
     const arms = node.arms.map((a, i) => {
@@ -2872,7 +3753,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       if (blocks) {
         for (const b of blocks) {
           b.dispose();
-          b.el.remove();
+          removeBlock(b);
         }
         blocks = null;
       }
@@ -2882,14 +3763,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       armLocals = Object.create(locals || null);
       armLocals.__m = value;
       if (a.arm.binding) armLocals[a.arm.binding] = a.arm.bindingExpr === '__m.value' ? value?.value : value;
-      if (first) enterHydrate(el, c.claimed);
       blocks = a.arm.children.map((ch, i) => mountNode(ch, inst, a.names, armLocals, `${a.path}/${i}`));
-      for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
-      if (first) leaveHydrate();
+      if (!(first && hydrating)) {
+        const parent = range.end.parentNode || range._frag;
+        for (const b of blocks) insertBlockBefore(parent, b, range.end);
+      }
     }
     update(true, null);
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() { return blocks || EMPTY_ARRAY; },
       update: (changes) => update(false, changes),
       dispose() {
         if (blocks) for (const b of blocks) b.dispose();
@@ -2898,14 +3785,9 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Router { Route("/orders/:id") { params => ... } Route("*") { ... } }
+  // Wrapperless Router { Route("/orders/:id") { params => ... } Route("*") { ... } }
   function mountRouter(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-router';
-      el.style.display = 'contents';
-    }
+    const range = createRange('router');
     const routes = node.children
       .filter((ch) => ch.tag === 'Route')
       .map((r, i) => {
@@ -2949,7 +3831,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       if (blocks) {
         for (const b of blocks) {
           b.dispose();
-          b.el.remove();
+          removeBlock(b);
         }
         blocks = null;
       }
@@ -2958,14 +3840,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       const r = routes[pick];
       routeLocals = Object.create(locals || null);
       if (r.binding) routeLocals[r.binding] = matchedParams;
-      if (first) enterHydrate(el, c.claimed);
       blocks = r.node.children.map((ch, i) => mountNode(ch, inst, r.names, routeLocals, `${r.path}/${i}`));
-      for (const b of blocks) if (b.el.parentNode !== el) el.appendChild(b.el);
-      if (first) leaveHydrate();
+      if (!(first && hydrating)) {
+        const parent = range.end.parentNode || range._frag;
+        for (const b of blocks) insertBlockBefore(parent, b, range.end);
+      }
     }
     update(true, null);
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() { return blocks || EMPTY_ARRAY; },
       update: (changes) => update(false, changes),
       dispose() {
         if (blocks) for (const b of blocks) b.dispose();
@@ -2974,13 +3862,32 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
+  function listNeedsWrapper(node) {
+    if (node.style && (node.style.cls || (node.style.dynamic && node.style.dynamic.length))) return true;
+    if (node.events && Object.keys(node.events).length) return true;
+    const na = node.namedArgs || EMPTY;
+    for (const k in na) {
+      if (k === 'empty' || k === 'key') continue;
+      return true;
+    }
+    return false;
+  }
 
   function mountList(node, inst, localNames, locals, path) {
-    const c = claim('div');
-    const el = c.el;
-    if (!c.claimed) {
-      el.className = 'f4-list';
-      addClasses(el, compileStyle(node.style).cls);
+    const wrapped = listNeedsWrapper(node);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-list';
+        addClasses(el, compileStyle(node.style).cls);
+      }
+    } else {
+      range = createRange('list');
     }
 
     const itemsFn = compile(node.listExpr, inst.meta.varNames, localNames);
@@ -2994,24 +3901,26 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     let rowOuterDeps = null;
     let emptyEl = null;
     let listGen = 0;
-    // role / label / aria / data / data_* on the list container (e.g. role: "listbox")
     const attrFns = [];
-    for (const [arg, attr] of [['role', 'role'], ['label', 'aria-label']]) {
-      const ex = node.namedArgs?.[arg];
-      if (ex !== undefined) attrFns.push({ attr, ex, fn: compile(ex, inst.meta.varNames, localNames) });
-    }
-    for (const [argName, argExpr] of Object.entries(node.namedArgs || {})) {
-      if (argName.startsWith('data_') && argName.length > 5) {
-        attrFns.push({
-          attr: prefixedAttr('data', argName.slice(5)),
-          ex: argExpr,
-          fn: compile(argExpr, inst.meta.varNames, localNames),
-        });
+    if (wrapped) {
+      for (const [arg, attr] of [['role', 'role'], ['label', 'aria-label'], ['id', 'id']]) {
+        const ex = node.namedArgs?.[arg];
+        if (ex !== undefined) attrFns.push({ attr, ex, fn: compile(ex, inst.meta.varNames, localNames) });
+      }
+      for (const [argName, argExpr] of Object.entries(node.namedArgs || {})) {
+        if (argName.startsWith('data_') && argName.length > 5) {
+          attrFns.push({
+            attr: prefixedAttr('data', argName.slice(5)),
+            ex: argExpr,
+            fn: compile(argExpr, inst.meta.varNames, localNames),
+            isData: true,
+          });
+        }
       }
     }
-    const ariaEx = node.namedArgs?.aria;
+    const ariaEx = wrapped ? node.namedArgs?.aria : undefined;
     const ariaFn = ariaEx !== undefined ? compile(ariaEx, inst.meta.varNames, localNames) : null;
-    const dataEx = node.namedArgs?.data;
+    const dataEx = wrapped ? node.namedArgs?.data : undefined;
     const dataFn = dataEx !== undefined ? compile(dataEx, inst.meta.varNames, localNames) : null;
     let prevListDataKeys = [];
     const ownDeps = mergeDeps(
@@ -3021,8 +3930,10 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       ariaEx !== undefined ? exprDeps(ariaEx) : null,
       dataEx !== undefined ? exprDeps(dataEx) : null,
     );
-    // A list container can take events too (e.g. on_context_menu on its background).
-    if (node.events && Object.keys(node.events).length) registerEvents(el, node, inst);
+    if (wrapped && node.events && Object.keys(node.events).length) registerEvents(el, node, inst, localNames, locals);
+
+    const hostParent = () => (wrapped ? el : (range.end.parentNode || range._frag));
+    const endAnchor = () => (wrapped ? null : range.end);
 
     function update(changes = null) {
       if (changes && !needsUpdate(ownDeps, changes)) {
@@ -3031,27 +3942,34 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         }
         return;
       }
-      for (const a of attrFns) setAttr(el, a.attr, safeEval(a.fn, inst.vars, locals, a.ex));
-      if (ariaFn) {
-        const obj = safeEval(ariaFn, inst.vars, locals, ariaEx) || {};
-        for (const k of Object.keys(obj)) setAttr(el, prefixedAttr('aria', k), obj[k]);
-      }
-      if (dataFn) {
-        const obj = safeEval(dataFn, inst.vars, locals, dataEx);
-        const keys = obj && typeof obj === 'object' ? Object.keys(obj) : [];
-        for (const k of prevListDataKeys) if (!keys.includes(k)) removeAttr(el, prefixedAttr('data', k));
-        for (const k of keys) setAttr(el, prefixedAttr('data', k), obj[k]);
-        prevListDataKeys = keys;
+      if (wrapped) {
+        for (const a of attrFns) {
+          const val = safeEval(a.fn, inst.vars, locals, a.ex);
+          if (a.isData) setDataAttr(el, a.attr, val);
+          else setAttr(el, a.attr, val);
+        }
+        if (ariaFn) {
+          const obj = safeEval(ariaFn, inst.vars, locals, ariaEx) || {};
+          for (const k of Object.keys(obj)) setAttr(el, prefixedAttr('aria', k), obj[k]);
+        }
+        if (dataFn) {
+          const obj = safeEval(dataFn, inst.vars, locals, dataEx);
+          const keys = obj && typeof obj === 'object' ? Object.keys(obj) : [];
+          for (const k of prevListDataKeys) if (!keys.includes(k)) removeAttr(el, prefixedAttr('data', k));
+          for (const k of keys) setDataAttr(el, prefixedAttr('data', k), obj[k]);
+          prevListDataKeys = keys;
+        }
       }
       let items = safeEval(itemsFn, inst.vars, locals, node.listExpr);
       if (!Array.isArray(items)) items = items == null ? [] : Array.from(items);
 
-      if (items.length === 0) {
+      // Only render `.f4-list-empty` when `empty:` is explicitly specified!
+      if (items.length === 0 && emptyFn) {
         if (!emptyEl) {
           emptyEl = doc.createElement('div');
           emptyEl.className = 'f4-list-empty';
         }
-        const msg = emptyFn ? safeEval(emptyFn, inst.vars, locals, emptyExpr) : 'No matching items.';
+        const msg = safeEval(emptyFn, inst.vars, locals, emptyExpr);
         emptyEl.textContent = msg ?? '';
         emptyEl.hidden = msg == null || msg === '';
       } else if (emptyEl && emptyEl.parentNode) {
@@ -3060,6 +3978,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
 
       const hasGlobals = Boolean(pendingGlobalForFlush && pendingGlobalForFlush.size > 0);
       const updateUnchangedRows = !changes || !rowOuterDeps || needsUpdate(rowOuterDeps, changes) || inst.subtreeDirty || hasGlobals;
+      const parent = hostParent();
+      const refEnd = endAnchor();
 
       if (items.length > 0 && items.length >= prevRows.length && prevRows.length > 0) {
         let prefixMatches = true;
@@ -3079,7 +3999,6 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
             }
             return;
           }
-          // Pure append candidate: verify new tail keys do not collide with existing rows
           let canPureAppend = !hydrating;
           for (let i = prevRows.length; i < items.length; i++) {
             if (rows.has(itemKey(items[i], i))) {
@@ -3101,7 +4020,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
               if (binding) rl[binding] = item;
               const row = { key, locals: rl, blocks: null, item, index: i, seen: listGen };
               row.blocks = node.children.map((c, ci) => mountNode(c, inst, childLocalNames, rl, `${path}/${key}/${ci}`));
-              for (let j = 0; j < row.blocks.length; j++) el.appendChild(row.blocks[j].el);
+              for (let j = 0; j < row.blocks.length; j++) insertBlockBefore(parent, row.blocks[j], refEnd);
               rows.set(key, row);
               prevRows.push(row);
             }
@@ -3135,7 +4054,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           for (let ci = 0; ci < rLen; ci++) {
             const b = mountNode(rNodes[ci], inst, childLocalNames, rl, `${path}/${key}/${idxStr(ci)}`);
             blocks[ci] = b;
-            if (isInitialEmptyMount) el.appendChild(b.el);
+            if (isInitialEmptyMount) insertBlockBefore(parent, b, refEnd);
           }
           row = { key, locals: rl, blocks, item, index: i, seen: gen };
           if (!rowOuterDeps) {
@@ -3175,7 +4094,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           if (r.seen !== gen) {
             for (let j = 0; j < r.blocks.length; j++) {
               r.blocks[j].dispose();
-              r.blocks[j].el.remove();
+              removeBlock(r.blocks[j]);
             }
             rows.delete(r.key);
           }
@@ -3184,35 +4103,159 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       prevRows = nextRows;
 
       if (items.length === 0) {
-        if (!emptyEl.parentNode) el.appendChild(emptyEl);
+        if (emptyEl && !emptyEl.parentNode) {
+          if (refEnd) parent.insertBefore(emptyEl, refEnd);
+          else parent.appendChild(emptyEl);
+        }
         return;
       }
       if (!mountedNewRow && !survivingReordered && !hydrating) return;
-      // Single forward pass: place each desired element at the cursor.
-      // Use moveBefore() where available for already-connected row nodes so the
-      // browser preserves focus, animations, media playback, and iframe state.
-      const canMove = typeof el.moveBefore === 'function';
-      let cursor = el.firstChild;
+      if (hydrating && !wrapped) return; // claimed children stay in-place; appendBlock will bracket range.start/end!
+      const canMove = typeof parent.moveBefore === 'function';
+      let cursor = wrapped ? el.firstChild : range.start.nextSibling;
       for (let i = 0; i < nextRows.length; i++) {
         const blocks = nextRows[i].blocks;
         for (let j = 0; j < blocks.length; j++) {
-          const n = blocks[j].el;
-          if (n === cursor) cursor = cursor.nextSibling;
-          else if (canMove && n.parentNode === el) el.moveBefore(n, cursor);
-          else el.insertBefore(n, cursor);
+          cursor = moveBlockBefore(parent, blocks[j], cursor, canMove);
         }
       }
     }
 
-    enterHydrate(el, c.claimed);
+    if (wrapped) enterHydrate(el, claimed);
     update();
-    leaveHydrate();
+    if (wrapped) leaveHydrate();
+
+    if (wrapped) {
+      return {
+        el,
+        update,
+        dispose() {
+          for (const row of rows.values()) for (const b of row.blocks) b.dispose();
+          rows.clear();
+        },
+      };
+    }
     return {
-      el,
+      isRange: true,
+      start: range.start,
+      end: range.end,
+      _frag: range._frag,
+      el: range.start,
+      get blocks() {
+        const out = [];
+        for (let i = 0; i < prevRows.length; i++) for (const b of prevRows[i].blocks) out.push(b);
+        return out;
+      },
       update,
       dispose() {
         for (const row of rows.values()) for (const b of row.blocks) b.dispose();
         rows.clear();
+      },
+    };
+  }
+
+  // VirtualList(items, item_height: 40, height: 400, overscan: 4) { item => ... }
+  // Mounts only the visible window of items and keeps scroll smooth for 10,000+ rows.
+  function mountVirtualList(node, inst, localNames, locals, path) {
+    const c = claim('div');
+    const el = c.el;
+    if (!c.claimed) {
+      el.className = 'f4-virtual-list';
+      addClasses(el, compileStyle(node.style).cls);
+      el.style.overflowY = 'auto';
+      el.style.position = 'relative';
+    }
+    const spacer = doc.createElement('div');
+    spacer.className = 'f4-virtual-spacer';
+    spacer.style.position = 'relative';
+    spacer.style.width = '100%';
+    el.appendChild(spacer);
+
+    const itemsFn = compile(node.listExpr, inst.meta.varNames, localNames);
+    const na = node.namedArgs || EMPTY;
+    const itemHeightFn = na.item_height !== undefined ? compile(na.item_height, inst.meta.varNames, localNames) : null;
+    const heightFn = na.height !== undefined ? compile(na.height, inst.meta.varNames, localNames) : null;
+    const overscanFn = na.overscan !== undefined ? compile(na.overscan, inst.meta.varNames, localNames) : null;
+    const binding = node.listBinding;
+    const childLocalNames = binding ? dedupe([...localNames, binding]) : localNames;
+    const mounted = new Map(); // index -> { wrap, locals, blocks, item }
+    let latestItems = EMPTY_ARRAY;
+    let itemH = 40;
+    let viewH = 400;
+    let overscan = 4;
+
+    function syncWindow(changes = null) {
+      const scrollTop = el.scrollTop || 0;
+      const total = latestItems.length;
+      spacer.style.height = `${total * itemH}px`;
+      const start = Math.max(0, Math.floor(scrollTop / itemH) - overscan);
+      const end = Math.min(total, Math.ceil((scrollTop + viewH) / itemH) + overscan);
+
+      for (const [idx, rec] of mounted) {
+        if (idx < start || idx >= end) {
+          for (const b of rec.blocks) b.dispose();
+          rec.wrap.remove();
+          mounted.delete(idx);
+        }
+      }
+      for (let i = start; i < end; i++) {
+        const item = latestItems[i];
+        let rec = mounted.get(i);
+        if (!rec) {
+          const wrap = doc.createElement('div');
+          wrap.className = 'f4-virtual-row';
+          wrap.style.position = 'absolute';
+          wrap.style.top = '0';
+          wrap.style.left = '0';
+          wrap.style.right = '0';
+          wrap.style.transform = `translateY(${i * itemH}px)`;
+          const rl = Object.create(locals);
+          if (binding) rl[binding] = item;
+          const blocks = node.children.map((ch, ci) => mountNode(ch, inst, childLocalNames, rl, `${path}/v${i}/${ci}`));
+          for (const b of blocks) appendBlock(wrap, b);
+          spacer.appendChild(wrap);
+          rec = { wrap, locals: rl, blocks, item };
+          mounted.set(i, rec);
+        } else {
+          rec.wrap.style.transform = `translateY(${i * itemH}px)`;
+          if (rec.item !== item) {
+            rec.item = item;
+            if (binding) rec.locals[binding] = item;
+            for (const b of rec.blocks) b.update(null);
+          } else if (changes) {
+            for (const b of rec.blocks) b.update(changes);
+          }
+        }
+      }
+    }
+
+    const onScroll = () => syncWindow(null);
+    el.addEventListener('scroll', onScroll, { passive: true });
+
+    function update(changes = null) {
+      let items = safeEval(itemsFn, inst.vars, locals, node.listExpr);
+      if (!Array.isArray(items)) items = items == null ? [] : Array.from(items);
+      latestItems = items;
+      if (itemHeightFn) itemH = Math.max(1, Number(safeEval(itemHeightFn, inst.vars, locals, na.item_height)) || 40);
+      if (heightFn) {
+        const hVal = safeEval(heightFn, inst.vars, locals, na.height);
+        viewH = typeof hVal === 'number' ? hVal : parseFloat(String(hVal)) || 400;
+        el.style.height = typeof hVal === 'number' ? `${hVal}px` : String(hVal);
+      } else if (!el.style.height) {
+        el.style.height = `${viewH}px`;
+      }
+      if (overscanFn) overscan = Math.max(0, Number(safeEval(overscanFn, inst.vars, locals, na.overscan)) || 4);
+      syncWindow(changes);
+    }
+
+    update(null);
+    return {
+      el,
+      update,
+      dispose() {
+        el.removeEventListener('scroll', onScroll);
+        for (const rec of mounted.values()) for (const b of rec.blocks) b.dispose();
+        mounted.clear();
       },
     };
   }
@@ -3262,17 +4305,20 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     return out;
   }
 
-  function forceStateTransition(instanceKey, nextState) {
+  function forceStateTransition(instanceKey, nextState, payload) {
     const inst = instances.get(instanceKey);
     if (!inst) return;
     const from = inst.state;
     inst.state = nextState;
+    inst.statePayload = Array.isArray(payload) ? payload : EMPTY_ARRAY;
     markDirty(inst, null);
-    callbacks.onTransition?.({ instanceKey, viewName: inst.viewName, from, to: nextState, manual: true });
+    callbacks.onTransition?.({ instanceKey, viewName: inst.viewName, from, to: nextState, manual: true, payload: inst.statePayload });
     flush();
   }
 
   function dispatch(e) {
+    if (e[HANDLED]) return;
+    e[HANDLED] = true;
     const root = e.currentTarget || container;
     const type = e.type;
     // capture phase (`on_click_capture`): outermost element first, as in React
@@ -3376,8 +4422,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     }
   }
 
-  // ---- state-scoped keyboard shortcuts (`on_key("Escape") { ... }`) ----------
-  const hasKeyHandlers = ast.views.some((v) => v.states.some((s) => s.keyHandlers && s.keyHandlers.length));
+  // ---- state-scoped keyboard shortcuts (`on_key("Escape") { ... }` & `a11y { escape: ... }`) ----
+  const hasKeyHandlers = ast.views.some((v) => v.states.some((s) => (s.keyHandlers && s.keyHandlers.length) || s.a11y?.escape));
   function onDocKeyDown(e) {
     if (destroyed) return;
     const inEditable = isEditableTarget(e.target);
@@ -3388,7 +4434,13 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       // Don't let an outer view's Escape steal native <dialog> cancel/on_close
       if (openDialog && e.key === 'Escape' && inst.host && !openDialog.contains(inst.host)) continue;
       const st = inst.meta.states.get(inst.state);
-      if (!st || !st.decl.keyHandlers || !st.decl.keyHandlers.length) continue;
+      if (!st) continue;
+      if (e.key === 'Escape' && st.decl.a11y?.escape) {
+        e.preventDefault();
+        invokeEffect(inst, st.decl.a11y.escape);
+        return;
+      }
+      if (!st.decl.keyHandlers || !st.decl.keyHandlers.length) continue;
       for (const kh of st.decl.keyHandlers) {
         if (inEditable && !comboAllowsInInput(kh.combo)) continue;
         if (matchesKeyCombo(e, kh.combo)) {
@@ -3404,6 +4456,11 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   function destroy() {
     if (destroyed) return;
     destroyed = true;
+    for (const clean of runtimeCleanups) {
+      try { clean(); } catch {}
+    }
+    runtimeCleanups.length = 0;
+    refs.clear();
     for (const region of Object.values(liveRegions)) region.remove();
     for (const t of asyncTimers) clearTimeout(t);
     asyncTimers.clear();
@@ -3421,7 +4478,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   // ---- boot ----------------------------------------------------------------
   const rootInst = createInstance(callbacks.rootKey || 'root', rootViewDecl, callbacks.props || {}, null, null);
   if (!hydrating) container.textContent = '';
-  const rootEl = mountInstance(rootInst);
+  const rootEl = mountInstance(rootInst, true);
   if (rootEl.parentNode !== container) container.appendChild(rootEl);
   hydrating = false;
   hyCursor = null;
@@ -3466,7 +4523,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         if (!ctx.storeNames.includes(key)) throw new Error(`FOAR: ${name}.${key} is not a writable context store`);
       }
       for (const [key, value] of Object.entries(patch)) ctx.obj[key] = value;
-      recomputeContext(ctx);
+      recomputeAllContexts();
       invalidate();
       const out = {};
       for (const n of ctx.varNames) out[n] = ctx.obj[n];
@@ -3482,6 +4539,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     },
     /** DOM node exposed by `Host(name: "…")`; null after it unmounts. */
     getHost(name) { return hosts.get(String(name)) ?? null; },
+    /** DOM node exposed by `#ref_name` or `ref: "…"`; null after it unmounts. */
+    getRef(name) { return refs.get(String(name)) ?? null; },
     /** Switch language: every t() re-evaluates in one flush. */
     setLocale(next) {
       if (!next) return;
@@ -3603,6 +4662,7 @@ export function hydrateIslands(root, ast, callbacks = {}) {
  * Returns `{ html, css, state, head }`.
  */
 export function renderToString(ast, options = {}) {
+  normalizeCompactAst(ast);
   const rootViewDecl = ast.views[0];
   if (!rootViewDecl) return { html: '', css: '', state: { route: '/', instances: {}, contexts: {} }, head: '' };
 
@@ -3613,7 +4673,11 @@ export function renderToString(ast, options = {}) {
   const parsed = parseUrl(options.url || '/');
   const route = { path: parsed.path, query: parsed.query, hash: parsed.hash, params: {} };
   const noop = () => {};
-  const externs = Object.assign(Object.create(null), { random_uuid, t, t_key, route, navigate: noop, replace: noop, announce: noop, focus: noop }, options.bindings || {});
+  const externs = Object.assign(
+    Object.create(null),
+    { random_uuid, t, t_key, route, navigate: noop, replace: noop, announce: noop, focus: noop, __f4Contains, __f4IsEmpty, __f4Clone },
+    options.bindings || {},
+  );
   const staticProgram = ast.__foarCompiled || EMPTY;
   let externNames = EMPTY_ARRAY;
   const compile = (expr, varNames, localNames = EMPTY_ARRAY) =>
@@ -3673,29 +4737,49 @@ export function renderToString(ast, options = {}) {
     return parts.length ? parts.join(';') : null;
   }
 
-  function renderView(key, decl, props, slotCtx = null, hostAttrs = []) {
+  function renderView(key, decl, props, slotCtx = null, hostAttrs = [], isRoot = false) {
     const propNames = decl.params.map((p) => p.name);
     const storeNames = decl.stores.map((s) => s.name);
     const derivedNames = (decl.derived || []).map((d) => d.name);
-    const varNames = dedupe([...propNames, ...storeNames, ...derivedNames]);
+    const regionNames = (decl.regions || []).map((r) => r.name);
+    const varNames = dedupe([...propNames, ...storeNames, ...derivedNames, ...regionNames]);
     const vars = {};
     for (const p of decl.params) {
       vars[p.name] = props[p.name] !== undefined || p.default === undefined ? props[p.name] : evalSafe(p.default, EMPTY_ARRAY, EMPTY, EMPTY_ARRAY, EMPTY_LOCALS);
     }
+    for (const reg of decl.regions || EMPTY_ARRAY) {
+      const rInit = reg.initialState || reg.states[0]?.name || 'Initial';
+      vars[reg.name] = { state: rInit, is(s) { return this.state === s; } };
+    }
     for (const s of decl.stores) vars[s.name] = evalSafe(s.initExpr, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
     for (const d of decl.derived || []) vars[d.name] = evalSafe(d.expr, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
 
-    const firstState = decl.states[0];
+    const firstState = (decl.initialState && decl.states.find((s) => s.name === decl.initialState)) || decl.states[0];
     const stateName = firstState ? firstState.name : 'Initial';
     const storesSnap = {};
     for (const s of storeNames) storesSnap[s] = vars[s];
     serializedInstances[key] = { state: stateName, stores: storesSnap };
 
-    const cls = ['f4-view-host', `f4-view-${decl.name}`, decl.style?.cls].filter(Boolean).join(' ');
-    const st = styleAttr(decl.style, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
     const inner = firstState
       ? firstState.render.map((n, i) => renderNode(n, key, decl.name, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS, String(i), slotCtx)).join('')
       : '';
+    const wrapperless = !isRoot && decl.wrapperless === true && hostAttrs.length === 0 && !(decl.animations && decl.animations.length);
+    if (wrapperless) {
+      if (firstState && firstState.render.length === 1 && /^<[a-zA-Z]/.test(inner)) {
+        const viewCls = `f4-view-${decl.name}`;
+        const m = inner.match(/^<([a-zA-Z][^\s/>]*)([^>]*)>/);
+        if (m) {
+          const fullTag = m[0];
+          if (/\bclass="([^"]*)"/.test(fullTag)) {
+            return fullTag.replace(/\bclass="([^"]*)"/, `class="$1 ${viewCls}"`) + inner.slice(fullTag.length);
+          }
+          return `<${m[1]} class="${viewCls}"${m[2]}>` + inner.slice(fullTag.length);
+        }
+      }
+      return inner;
+    }
+    const cls = ['f4-view-host', `f4-view-${decl.name}`, decl.style?.cls].filter(Boolean).join(' ');
+    const st = styleAttr(decl.style, varNames, vars, EMPTY_ARRAY, EMPTY_LOCALS);
     return `<div${attrsStr([['class', cls], ['data-view-name', decl.name], ['data-key', key], ['data-state-name', stateName], ['style', st], ...hostAttrs])}>${inner}</div>`;
   }
 
@@ -3706,7 +4790,18 @@ export function renderToString(ast, options = {}) {
     return v == null || v === '' ? 'default' : String(v);
   }
 
-  function renderNode(node, instKey, viewName, vn, vars, ln, locals, path, slotCtx) {
+  function ssrListNeedsWrapper(node) {
+    if (node.style && (node.style.cls || (node.style.dynamic && node.style.dynamic.length))) return true;
+    if (node.events && Object.keys(node.events).length) return true;
+    const na = node.namedArgs || EMPTY;
+    for (const k in na) {
+      if (k === 'empty' || k === 'key') continue;
+      return true;
+    }
+    return false;
+  }
+
+  function renderNode(node, instKey, viewName, vn, vars, ln, locals, path, slotCtx, forceRootView = false) {
     if (viewMap.has(node.tag)) {
       const childDecl = viewMap.get(node.tag);
       const paramSet = new Set(childDecl.params.map((p) => p.name));
@@ -3732,7 +4827,7 @@ export function renderToString(ast, options = {}) {
       const nextSlot = node.children && node.children.length
         ? { nodes: node.children, instKey, viewName, vn, vars, ln, locals, path, slotCtx }
         : null;
-      return renderView(`${instKey}/${path}`, childDecl, props, nextSlot, hostAttrs);
+      return renderView(`${instKey}/${path}`, childDecl, props, nextSlot, hostAttrs, forceRootView);
     }
     if (node.tag === 'Slot') {
       const nameExpr = node.namedArgs.name !== undefined ? node.namedArgs.name : node.args[0];
@@ -3740,13 +4835,13 @@ export function renderToString(ast, options = {}) {
       const projected = slotCtx
         ? slotCtx.nodes.filter((ch) => ssrChildSlotName(ch, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals) === wanted)
         : [];
-      let inner = '';
       if (projected.length > 0) {
-        inner = projected.map((c, i) => renderNode(c, slotCtx.instKey, slotCtx.viewName, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals, `${slotCtx.path}/slot-${wanted}/${i}`, slotCtx.slotCtx)).join('');
-      } else if (node.children && node.children.length > 0) {
-        inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/fallback/${i}`, slotCtx)).join('');
+        return projected.map((c, i) => renderNode(c, slotCtx.instKey, slotCtx.viewName, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals, `${slotCtx.path}/slot-${wanted}/${i}`, slotCtx.slotCtx)).join('');
       }
-      return `<div class="f4-slot" style="display:contents">${inner}</div>`;
+      if (node.children && node.children.length > 0) {
+        return node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/fallback/${i}`, slotCtx)).join('');
+      }
+      return '';
     }
     if (node.tag === 'Island') {
       const clientExpr = node.namedArgs.client !== undefined ? node.namedArgs.client : node.args[0];
@@ -3769,7 +4864,7 @@ export function renderToString(ast, options = {}) {
         islandAttrs.push(['data-f4-hydrate', strategy]);
         if (Object.keys(islandProps).length) islandAttrs.push(['data-f4-props', JSON.stringify(islandProps)]);
       }
-      const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/isl${i}`, slotCtx)).join('');
+      const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/isl${i}`, slotCtx, i === 0 && isView)).join('');
       return `<div${attrsStr(islandAttrs)}>${inner}</div>`;
     }
     if (node.tag === 'Portal') {
@@ -3792,20 +4887,18 @@ export function renderToString(ast, options = {}) {
           if (node.fallbackBinding) fbScope[node.fallbackBinding] = errObj;
           inner = node.elseChildren.map((c, i) => renderNode(c, instKey, viewName, vn, vars, fbLn, fbScope, `${path}/fallback/${i}`, slotCtx)).join('');
         }
-        return `<div class="f4-catch" style="display:contents">${inner}</div>`;
+        return inner;
       }
       ssrCatchDepth--;
-      return `<div class="f4-catch" style="display:contents">${inner}</div>`;
+      return inner;
     }
     if (node.tag === 'If') {
       const cond = node.args[0] !== undefined ? Boolean(evalSafe(node.args[0], vn, vars, ln, locals)) : false;
       const list = cond ? node.children : node.elseChildren || null;
-      const inner = list ? list.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${cond ? 'if' : 'else'}${i}`, slotCtx)).join('') : '';
-      return `<div class="f4-if" style="display:contents">${inner}</div>`;
+      return list ? list.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${cond ? 'if' : 'else'}${i}`, slotCtx)).join('') : '';
     }
     if (node.tag === 'Match') {
       const value = evalSafe(node.args[0], vn, vars, ln, locals);
-      let inner = '';
       for (let i = 0; i < (node.arms || []).length; i++) {
         const a = node.arms[i];
         const names = a.binding ? [...ln, '__m', a.binding] : [...ln, '__m'];
@@ -3813,15 +4906,13 @@ export function renderToString(ast, options = {}) {
         scope.__m = value;
         if (a.binding) scope[a.binding] = a.bindingExpr === '__m.value' ? value?.value : value;
         if (evalSafe(a.test, vn, vars, names, scope)) {
-          inner = a.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/arm${i}/${ci}`, slotCtx)).join('');
-          break;
+          return a.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/arm${i}/${ci}`, slotCtx)).join('');
         }
       }
-      return `<div class="f4-match" style="display:contents">${inner}</div>`;
+      return '';
     }
     if (node.tag === 'Router') {
       const routes = node.children.filter((c) => c.tag === 'Route');
-      let inner = '';
       for (let i = 0; i < routes.length; i++) {
         const r = routes[i];
         const patExpr = r.namedArgs.path !== undefined ? r.namedArgs.path : r.args[0];
@@ -3832,49 +4923,55 @@ export function renderToString(ast, options = {}) {
           const names = r.listBinding ? dedupe([...ln, r.listBinding]) : ln;
           const scope = Object.create(locals || null);
           if (r.listBinding) scope[r.listBinding] = m;
-          inner = r.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/route${i}/${ci}`, slotCtx)).join('');
-          break;
+          return r.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/route${i}/${ci}`, slotCtx)).join('');
         }
       }
-      return `<div class="f4-router" style="display:contents">${inner}</div>`;
+      return '';
     }
-    if (node.tag === 'List') {
+    if (node.tag === 'List' || node.tag === 'VirtualList') {
       let items = evalSafe(node.listExpr, vn, vars, ln, locals);
       if (!Array.isArray(items)) items = items == null ? [] : Array.from(items);
-      const cls = ['f4-list', node.style?.cls].filter(Boolean).join(' ');
+      const isVirtual = node.tag === 'VirtualList';
+      const wrapped = isVirtual || ssrListNeedsWrapper(node);
+      const cls = [isVirtual ? 'f4-virtual-list' : 'f4-list', node.style?.cls].filter(Boolean).join(' ');
       const attrs = [['class', cls]];
-      if (node.namedArgs?.role !== undefined) attrs.push(['role', evalSafe(node.namedArgs.role, vn, vars, ln, locals)]);
-      if (node.namedArgs?.label !== undefined) attrs.push(['aria-label', evalSafe(node.namedArgs.label, vn, vars, ln, locals)]);
-      if (node.namedArgs?.aria !== undefined) {
-        const obj = evalSafe(node.namedArgs.aria, vn, vars, ln, locals) || {};
-        for (const [k, v] of Object.entries(obj)) attrs.push([prefixedAttr('aria', k), v]);
-      }
-      if (node.namedArgs?.data !== undefined) {
-        const obj = evalSafe(node.namedArgs.data, vn, vars, ln, locals) || {};
-        for (const [k, v] of Object.entries(obj)) attrs.push([prefixedAttr('data', k), v]);
-      }
-      for (const [argName, argExpr] of Object.entries(node.namedArgs || {})) {
-        if (argName.startsWith('data_') && argName.length > 5) {
-          attrs.push([prefixedAttr('data', argName.slice(5)), evalSafe(argExpr, vn, vars, ln, locals)]);
+      if (wrapped) {
+        if (node.namedArgs?.role !== undefined) attrs.push(['role', evalSafe(node.namedArgs.role, vn, vars, ln, locals)]);
+        if (node.namedArgs?.label !== undefined) attrs.push(['aria-label', evalSafe(node.namedArgs.label, vn, vars, ln, locals)]);
+        if (node.namedArgs?.aria !== undefined) {
+          const obj = evalSafe(node.namedArgs.aria, vn, vars, ln, locals) || {};
+          for (const [k, v] of Object.entries(obj)) attrs.push([prefixedAttr('aria', k), v]);
+        }
+        if (node.namedArgs?.data !== undefined) {
+          const obj = evalSafe(node.namedArgs.data, vn, vars, ln, locals) || {};
+          for (const [k, v] of Object.entries(obj)) attrs.push([prefixedAttr('data', k), v]);
+        }
+        for (const [argName, argExpr] of Object.entries(node.namedArgs || {})) {
+          if (argName.startsWith('data_') && argName.length > 5) {
+            attrs.push([prefixedAttr('data', argName.slice(5)), evalSafe(argExpr, vn, vars, ln, locals)]);
+          }
         }
       }
+      let innerHtml = '';
       if (items.length === 0) {
-        const msg = node.namedArgs?.empty !== undefined ? evalSafe(node.namedArgs.empty, vn, vars, ln, locals) : 'No matching items.';
-        const emptyHtml = msg == null || msg === '' ? `<div class="f4-list-empty" hidden></div>` : `<div class="f4-list-empty">${escapeHtml(msg)}</div>`;
-        return `<div${attrsStr(attrs)}>${emptyHtml}</div>`;
+        if (node.namedArgs?.empty !== undefined) {
+          const msg = evalSafe(node.namedArgs.empty, vn, vars, ln, locals);
+          innerHtml = msg == null || msg === '' ? `<div class="f4-list-empty" hidden></div>` : `<div class="f4-list-empty">${escapeHtml(msg)}</div>`;
+        }
+      } else {
+        const binding = node.listBinding;
+        const childLn = binding ? dedupe([...ln, binding]) : ln;
+        const seen = new Set();
+        innerHtml = items.map((item, idx) => {
+          let k = item !== null && typeof item === 'object' ? (item.id !== undefined ? `i:${item.id}` : item.key !== undefined ? `k:${item.key}` : `n:${idx}`) : typeof item === 'string' || typeof item === 'number' ? `v:${item}` : `n:${idx}`;
+          if (seen.has(k)) k = `${k}#${idx}`;
+          seen.add(k);
+          const rl = Object.create(locals);
+          if (binding) rl[binding] = item;
+          return node.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, childLn, rl, `${path}/${k}/${ci}`, slotCtx)).join('');
+        }).join('');
       }
-      const binding = node.listBinding;
-      const childLn = binding ? dedupe([...ln, binding]) : ln;
-      const seen = new Set();
-      const rowsHtml = items.map((item, idx) => {
-        let k = item !== null && typeof item === 'object' ? (item.id !== undefined ? `i:${item.id}` : item.key !== undefined ? `k:${item.key}` : `n:${idx}`) : typeof item === 'string' || typeof item === 'number' ? `v:${item}` : `n:${idx}`;
-        if (seen.has(k)) k = `${k}#${idx}`;
-        seen.add(k);
-        const rl = Object.create(locals);
-        if (binding) rl[binding] = item;
-        return node.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, childLn, rl, `${path}/${k}/${ci}`, slotCtx)).join('');
-      }).join('');
-      return `<div${attrsStr(attrs)}>${rowsHtml}</div>`;
+      return wrapped ? `<div${attrsStr(attrs)}>${innerHtml}</div>` : innerHtml;
     }
 
     // Standard elements
@@ -3882,10 +4979,11 @@ export function renderToString(ast, options = {}) {
     const commonAttrs = (baseCls, extra = []) => {
       const extraCls = na.class !== undefined ? evalSafe(na.class, vn, vars, ln, locals) : null;
       const cls = [baseCls, node.style?.cls, extraCls].filter(Boolean).join(' ');
-      const out = [['class', cls], ...extra];
+      const out = [...(cls ? [['class', cls]] : []), ...extra];
       const st = styleAttr(node.style, vn, vars, ln, locals);
       if (st) out.push(['style', st]);
       if (na.id !== undefined) out.push(['id', evalSafe(na.id, vn, vars, ln, locals)]);
+      if (node.refName) out.push(['data-f4-ref', node.refName]);
       if (na.disabled !== undefined && Boolean(evalSafe(na.disabled, vn, vars, ln, locals))) {
         out.push(['disabled', '']);
         out.push(['aria-disabled', 'true']);
@@ -3902,6 +5000,15 @@ export function renderToString(ast, options = {}) {
         const obj = evalSafe(na.data, vn, vars, ln, locals) || {};
         for (const [k, v] of Object.entries(obj)) out.push([prefixedAttr('data', k), v]);
       }
+      if (na.attrs !== undefined) {
+        const obj = evalSafe(na.attrs, vn, vars, ln, locals) || {};
+        for (const [k, v] of Object.entries(obj)) {
+          const name = String(k).toLowerCase();
+          if (!/^[a-z][a-z0-9:_-]*$/.test(name) || name.startsWith('on')) continue;
+          const val = name === 'href' || name === 'src' ? safeUrl(v, name === 'src') : v;
+          out.push([name, val === true ? '' : val]);
+        }
+      }
       for (const [argName, argExpr] of Object.entries(na)) {
         if (argName.startsWith('data_') && argName.length > 5) {
           out.push([prefixedAttr('data', argName.slice(5)), evalSafe(argExpr, vn, vars, ln, locals)]);
@@ -3914,33 +5021,55 @@ export function renderToString(ast, options = {}) {
       case 'Heading': {
         const hm = headingMeta(node);
         const lvl = clampHeadingLevel(hm.levelExpr !== undefined && hm.levelExpr !== null ? evalSafe(hm.levelExpr, vn, vars, ln, locals) : 2);
-        const txt = hm.textExpr !== undefined ? evalSafe(hm.textExpr, vn, vars, ln, locals) ?? '' : '';
-        return `<h${lvl}${commonAttrs(`f4-heading f4-h${lvl}`)}>${escapeHtml(txt)}</h${lvl}>`;
+        const inner = node.children.length > 0
+          ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
+          : escapeHtml(hm.textExpr !== undefined ? evalSafe(hm.textExpr, vn, vars, ln, locals) ?? '' : '');
+        return `<h${lvl}${commonAttrs(`f4-heading f4-h${lvl}`)}>${inner}</h${lvl}>`;
       }
       case 'Text': {
-        const txt = node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '';
+        const inner = node.children.length > 0
+          ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
+          : escapeHtml(node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '');
         const extra = node.events.on_click || node.events.on_double_click ? [['data-clickable', '']] : [];
-        return `<div${commonAttrs('f4-text', extra)}>${escapeHtml(txt)}</div>`;
+        return `<div${commonAttrs('f4-text', extra)}>${inner}</div>`;
       }
       case 'Button': {
-        const txt = node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : 'Button';
-        return `<button${commonAttrs('f4-button', [['type', 'button']])}>${escapeHtml(txt)}</button>`;
+        const btnType = na.type !== undefined ? String(evalSafe(na.type, vn, vars, ln, locals) || 'button') : 'button';
+        const textExpr = na.text !== undefined ? na.text : node.args[0];
+        const inner = node.children.length > 0
+          ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
+          : escapeHtml(textExpr !== undefined ? evalSafe(textExpr, vn, vars, ln, locals) ?? '' : (na.label === undefined && na.title === undefined ? 'Button' : ''));
+        return `<button${commonAttrs('f4-button', [['type', btnType]])}>${inner}</button>`;
       }
       case 'Link': {
         const hrefExpr = na.to !== undefined ? na.to : na.href !== undefined ? na.href : node.args[0];
         const href = hrefExpr !== undefined ? (() => { const h = String(evalSafe(hrefExpr, vn, vars, ln, locals) ?? '/'); return h === '' ? '' : safeUrl(h) || '#'; })() : '/';
         const active = parseUrl(href).path === route.path;
+        const extra = [['href', href], ['aria-current', active ? 'page' : null]];
+        if (na.target !== undefined) extra.push(['target', evalSafe(na.target, vn, vars, ln, locals)]);
+        if (na.rel !== undefined) extra.push(['rel', evalSafe(na.rel, vn, vars, ln, locals)]);
         const inner = node.children.length > 0
           ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
           : escapeHtml(node.args[1] !== undefined ? evalSafe(node.args[1], vn, vars, ln, locals) ?? '' : href);
-        return `<a${commonAttrs('f4-link', [['href', href], ['aria-current', active ? 'page' : null]])}>${inner}</a>`;
+        return `<a${commonAttrs('f4-link', extra)}>${inner}</a>`;
       }
       case 'Input': {
-        const type = na.secure !== undefined ? 'password' : 'text';
+        const type = na.type !== undefined
+          ? String(evalSafe(na.type, vn, vars, ln, locals) || 'text')
+          : na.secure !== undefined
+            ? (Boolean(evalSafe(na.secure, vn, vars, ln, locals)) ? 'password' : 'text')
+            : 'text';
         const valExpr = na.value !== undefined ? na.value : node.args[0];
         const val = valExpr !== undefined ? evalSafe(valExpr, vn, vars, ln, locals) ?? '' : '';
         const ph = na.placeholder !== undefined ? evalSafe(na.placeholder, vn, vars, ln, locals) : null;
-        return `<input${commonAttrs('f4-input', [['type', type], ['value', String(val)], ['placeholder', ph]])}>`;
+        const extra = [['type', type], ['value', String(val)], ['placeholder', ph]];
+        for (const a of ['name', 'maxlength', 'minlength', 'pattern', 'autocomplete', 'accept', 'min', 'max', 'step']) {
+          if (na[a] !== undefined) extra.push([a, evalSafe(na[a], vn, vars, ln, locals)]);
+        }
+        for (const b of ['readonly', 'required', 'multiple']) {
+          if (na[b] !== undefined && Boolean(evalSafe(na[b], vn, vars, ln, locals))) extra.push([b, '']);
+        }
+        return `<input${commonAttrs('f4-input', extra)}>`;
       }
       case 'TextArea': {
         const valExpr = na.value !== undefined ? na.value : node.args[0];
@@ -3973,14 +5102,28 @@ export function renderToString(ast, options = {}) {
         const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
         return `<div${commonAttrs('f4-host', name ? [['data-f4-host', name]] : [])}>${inner}</div>`;
       }
-      case 'Video': {
+      case 'Video':
+      case 'Audio': {
+        const isVideo = node.tag === 'Video';
+        const tag = isVideo ? 'video' : 'audio';
         const srcExpr = na.src !== undefined ? na.src : node.args[0];
         const src = srcExpr !== undefined ? safeUrl(evalSafe(srcExpr, vn, vars, ln, locals), true) || null : null;
         const extra = [['src', src]];
-        if (na.poster !== undefined) extra.push(['poster', safeUrl(evalSafe(na.poster, vn, vars, ln, locals), true) || null]);
+        if (isVideo && na.poster !== undefined) extra.push(['poster', safeUrl(evalSafe(na.poster, vn, vars, ln, locals), true) || null]);
         if (na.preload !== undefined) extra.push(['preload', evalSafe(na.preload, vn, vars, ln, locals)]);
-        for (const name of ['controls', 'autoplay', 'loop', 'muted', 'playsinline']) if (na[name] !== undefined && Boolean(evalSafe(na[name], vn, vars, ln, locals))) extra.push([name, '']);
-        return `<video${commonAttrs('f4-video', extra)}></video>`;
+        for (const name of isVideo ? ['controls', 'autoplay', 'loop', 'muted', 'playsinline'] : ['controls', 'autoplay', 'loop', 'muted']) {
+          if (na[name] !== undefined && Boolean(evalSafe(na[name], vn, vars, ln, locals))) extra.push([name, '']);
+        }
+        return `<${tag}${commonAttrs(isVideo ? 'f4-video' : 'f4-audio', extra)}></${tag}>`;
+      }
+      case 'Iframe': {
+        const srcExpr = na.src !== undefined ? na.src : node.args[0];
+        const extra = [];
+        if (srcExpr !== undefined) extra.push(['src', safeUrl(evalSafe(srcExpr, vn, vars, ln, locals)) || null]);
+        for (const attr of ['srcdoc', 'sandbox', 'allow', 'loading', 'width', 'height']) {
+          if (na[attr] !== undefined) extra.push([attr, evalSafe(na[attr], vn, vars, ln, locals)]);
+        }
+        return `<iframe${commonAttrs('f4-iframe', extra)}></iframe>`;
       }
       case 'Canvas': {
         const extra = [];
@@ -3988,11 +5131,12 @@ export function renderToString(ast, options = {}) {
         return `<canvas${commonAttrs('f4-canvas', extra)}></canvas>`;
       }
       case 'Svg': {
-        const extra = [['xmlns', 'http://www.w3.org/2000/svg']];
-        for (const [name, attr] of [['view_box', 'viewBox'], ['width', 'width'], ['height', 'height'], ['preserve_aspect_ratio', 'preserveAspectRatio']]) {
+        const extra = [['xmlns', SVG_NS]];
+        for (const [name, attr] of [['view_box', 'viewBox'], ['width', 'width'], ['height', 'height'], ['preserve_aspect_ratio', 'preserveAspectRatio'], ['fill', 'fill'], ['stroke', 'stroke'], ['stroke_width', 'stroke-width']]) {
           if (na[name] !== undefined) extra.push([attr, evalSafe(na[name], vn, vars, ln, locals)]);
         }
-        return `<svg${commonAttrs('f4-svg', extra)}></svg>`;
+        const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+        return `<svg${commonAttrs('f4-svg', extra)}>${inner}</svg>`;
       }
       case 'Dialog': {
         const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
@@ -4046,12 +5190,53 @@ export function renderToString(ast, options = {}) {
         const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
         return `<div${commonAttrs(base)}>${inner}</div>`;
       }
-      default:
+      case 'El': {
+        const rawTag = na.tag !== undefined ? String(evalSafe(na.tag, vn, vars, ln, locals) || 'div') : 'div';
+        const safeTag = /^[a-z][a-z0-9-]*$/i.test(rawTag) ? rawTag.toLowerCase() : 'div';
+        const inner = node.children.length > 0
+          ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
+          : escapeHtml(node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '');
+        return `<${safeTag}${commonAttrs('')}>${inner}</${safeTag}>`;
+      }
+      default: {
+        if (SEMANTIC_LEAF_TAGS[node.tag]) {
+          const [htmlTag, baseCls] = SEMANTIC_LEAF_TAGS[node.tag];
+          const extra = [];
+          if (node.tag === 'Label') {
+            const fExpr = na.for !== undefined ? na.for : na.html_for;
+            if (fExpr !== undefined) extra.push(['for', evalSafe(fExpr, vn, vars, ln, locals)]);
+          } else if (node.tag === 'Th' || node.tag === 'Td') {
+            for (const a of ['colspan', 'rowspan', 'scope']) if (na[a] !== undefined) extra.push([a, evalSafe(na[a], vn, vars, ln, locals)]);
+          }
+          const inner = node.children.length > 0
+            ? node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('')
+            : escapeHtml(node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '');
+          return `<${htmlTag}${commonAttrs(baseCls, extra)}>${inner}</${htmlTag}>`;
+        }
+        if (SEMANTIC_BOX_TAGS[node.tag]) {
+          const [htmlTag, baseCls] = SEMANTIC_BOX_TAGS[node.tag];
+          const extra = node.tag === 'Details' && na.open !== undefined && Boolean(evalSafe(na.open, vn, vars, ln, locals)) ? [['open', '']] : [];
+          const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+          return `<${htmlTag}${commonAttrs(baseCls, extra)}>${inner}</${htmlTag}>`;
+        }
+        if (SVG_CHILD_TAGS[node.tag]) {
+          const svgTag = SVG_CHILD_TAGS[node.tag];
+          const extra = [];
+          for (const k in na) {
+            const attr = SVG_ATTR_MAP[k];
+            if (attr) extra.push([attr, evalSafe(na[k], vn, vars, ln, locals)]);
+          }
+          const inner = node.tag === 'SvgText'
+            ? escapeHtml(node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '')
+            : node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+          return `<${svgTag}${commonAttrs('', extra)}>${inner}</${svgTag}>`;
+        }
         return `<div>${escapeHtml(`[Unknown element: ${node.tag}]`)}</div>`;
+      }
     }
   }
 
-  const html = renderView('root', rootViewDecl, {}, null);
+  const html = renderView('root', rootViewDecl, {}, null, [], true);
   const css = `${baseCss(options)}\n${ast.css || ''}`;
   const state = { route: options.url || '/', instances: serializedInstances, contexts: serializedContexts };
   const safeState = JSON.stringify(state).replace(/</g, '\\u003c');

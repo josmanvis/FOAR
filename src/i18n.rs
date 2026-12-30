@@ -7,7 +7,6 @@
 //!   message may be a plural object `{ "one": "...", "other": "..." }`.
 //! * Reports, per locale: missing keys, unused keys, placeholders that differ
 //!   from the fallback locale, and plural messages without `other`.
-use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
@@ -40,31 +39,91 @@ impl Report {
 
 /// Keys used by `t("...")` calls, and prefixes of `t("..." + expr)` calls.
 pub fn keys_in_source(src: &str) -> (BTreeSet<String>, BTreeSet<String>) {
-    // t("key") in .foar, t('key') or t("key") in host JavaScript; t_key("key")
-    // marks a key stored as data and translated later.
-    let re = Regex::new(
-        r#"(?:^|[^A-Za-z0-9_$.])(?:t|t_key)\([ \t\r\n]*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')[ \t\r\n]*([+,)])"#,
-    )
-    .unwrap();
     let mut keys = BTreeSet::new();
     let mut prefixes = BTreeSet::new();
-    for c in re.captures_iter(src) {
-        let k = c.get(1).or_else(|| c.get(2)).map(|m| m.as_str().to_string()).unwrap_or_default();
-        if &c[3] == "+" {
-            prefixes.insert(k);
+    let b = src.as_bytes();
+    let mut i = 0;
+    while i < b.len() {
+        let name_len = if src[i..].starts_with("t_key(") {
+            5
+        } else if src[i..].starts_with("t(") {
+            1
         } else {
-            keys.insert(k);
+            i += 1;
+            continue;
+        };
+        let prev_ok = i == 0 || {
+            let p = b[i - 1];
+            !(p.is_ascii_alphanumeric() || p == b'_' || p == b'$' || p == b'.')
+        };
+        if !prev_ok {
+            i += 1;
+            continue;
         }
+        let mut j = i + name_len + 1; // past '('
+        while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        }
+        if j >= b.len() || (b[j] != b'"' && b[j] != b'\'') {
+            i += 1;
+            continue;
+        }
+        let quote = b[j];
+        j += 1;
+        let str_start = j;
+        while j < b.len() {
+            if b[j] == b'\\' && j + 1 < b.len() {
+                j += 2;
+                continue;
+            }
+            if b[j] == quote {
+                break;
+            }
+            j += 1;
+        }
+        if j >= b.len() {
+            break;
+        }
+        let key = src[str_start..j].to_string();
+        j += 1; // past closing quote
+        while j < b.len() && matches!(b[j], b' ' | b'\t' | b'\r' | b'\n') {
+            j += 1;
+        }
+        if j < b.len() {
+            match b[j] {
+                b'+' => {
+                    prefixes.insert(key);
+                }
+                b',' | b')' => {
+                    keys.insert(key);
+                }
+                _ => {}
+            }
+        }
+        i = j;
     }
     (keys, prefixes)
 }
 
 fn placeholders(v: &Value) -> BTreeSet<String> {
-    let re = Regex::new(r"\{([A-Za-z0-9_]+)\}").unwrap();
     let mut out = BTreeSet::new();
     let mut scan = |s: &str| {
-        for c in re.captures_iter(s) {
-            out.insert(c[1].to_string());
+        let b = s.as_bytes();
+        let mut i = 0;
+        while i < b.len() {
+            if b[i] == b'{' {
+                let start = i + 1;
+                let mut j = start;
+                while j < b.len() && (b[j].is_ascii_alphanumeric() || b[j] == b'_') {
+                    j += 1;
+                }
+                if j > start && j < b.len() && b[j] == b'}' {
+                    out.insert(s[start..j].to_string());
+                    i = j + 1;
+                    continue;
+                }
+            }
+            i += 1;
         }
     };
     match v {

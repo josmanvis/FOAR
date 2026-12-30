@@ -46,3 +46,22 @@ pub extern "C" fn f4_format(ptr: *const u8, len: usize) -> *mut u8 {
     let src = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) };
     into_buffer(crate::fmt::format_source(src))
 }
+
+/// Returns FSM graph JSON `{ graphs, warnings, mermaid }` or `{"error": ...}`.
+#[no_mangle]
+pub extern "C" fn f4_graph(ptr: *const u8, len: usize) -> *mut u8 {
+    let src = unsafe { std::str::from_utf8_unchecked(std::slice::from_raw_parts(ptr, len)) };
+    let out = match crate::compile_with_warnings(src) {
+        Ok((p, warnings)) => {
+            let (graphs, _) = crate::fsm::verify_program(src, &p);
+            serde_json::json!({
+                "graphs": graphs,
+                "warnings": warnings,
+                "mermaid": crate::fsm::to_mermaid(&graphs),
+            })
+            .to_string()
+        }
+        Err(e) => serde_json::json!({ "error": e }).to_string(),
+    };
+    into_buffer(out)
+}

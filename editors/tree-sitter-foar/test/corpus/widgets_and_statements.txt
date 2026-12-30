@@ -1,0 +1,161 @@
+==================
+UI Widgets, Lists, Events, and Statements
+==================
+
+view Board {
+    store tasks: Vec<Task> = [];
+
+    state Active {
+        render {
+            Row {
+                Input(value: draft, placeholder: "New...")
+                    -> on_input(SetDraft)
+                    -> on_enter(AddTask)
+            }
+            List(tasks, key: |t| t.id) { item =>
+                TaskRow(task: item)
+                    -> on_toggle(Toggle)
+            }
+        }
+
+        effect AddTask() {
+            if draft.is_empty() { return; }
+            if let Some(idx) = tasks.find_index(|t| t.id == id) {
+                let mut t: Task = tasks[idx];
+                t.done = !t.done;
+                tasks[idx] = t;
+            } else {
+                tasks.push(Task { id: random_uuid(), title: draft, done: false });
+            }
+            api_save(tasks) -> transition(Saving);
+        }
+    }
+}
+
+---
+
+(source_file
+  (view_declaration
+    name: (type_identifier)
+    body: (view_body
+      (store_declaration
+        name: (identifier)
+        type: (generic_type
+          name: (type_identifier)
+          (type_identifier))
+        value: (array_literal))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              children: (widget_children
+                (widget_node
+                  name: (widget_identifier)
+                  arguments: (widget_arguments
+                    (named_argument
+                      name: (property_identifier)
+                      value: (identifier))
+                    (named_argument
+                      name: (property_identifier)
+                      value: (string_literal
+                        (string_content))))
+                  modifier: (event_modifier
+                    event: (event_identifier)
+                    handler: (effect_identifier))
+                  modifier: (event_modifier
+                    event: (event_identifier)
+                    handler: (effect_identifier)))))
+            (list_node
+              name: (widget_identifier)
+              iterable: (identifier)
+              key_label: (property_identifier)
+              key: (closure_expression
+                parameters: (closure_parameters
+                  (identifier))
+                body: (field_expression
+                  object: (identifier)
+                  field: (property_identifier)))
+              body: (list_body
+                binding: (identifier)
+                (widget_node
+                  name: (widget_identifier)
+                  arguments: (widget_arguments
+                    (named_argument
+                      name: (property_identifier)
+                      value: (identifier)))
+                  modifier: (event_modifier
+                    event: (event_identifier)
+                    handler: (effect_identifier))))))
+          (effect_declaration
+            name: (identifier)
+            parameters: (parameter_list)
+            body: (block
+              (if_statement
+                condition: (method_call_expression
+                  object: (identifier)
+                  method: (identifier)
+                  arguments: (argument_list))
+                consequence: (block
+                  (return_statement)))
+              (if_let_statement
+                constructor: (enum_constructor)
+                binding: (identifier)
+                value: (method_call_expression
+                  object: (identifier)
+                  method: (identifier)
+                  arguments: (argument_list
+                    (closure_expression
+                      parameters: (closure_parameters
+                        (identifier))
+                      body: (binary_expression
+                        left: (field_expression
+                          object: (identifier)
+                          field: (property_identifier))
+                        right: (identifier)))))
+                consequence: (block
+                  (let_statement
+                    name: (identifier)
+                    type: (type_identifier)
+                    value: (index_expression
+                      object: (identifier)
+                      index: (identifier)))
+                  (assignment_statement
+                    left: (field_expression
+                      object: (identifier)
+                      field: (property_identifier))
+                    right: (unary_expression
+                      operand: (field_expression
+                        object: (identifier)
+                        field: (property_identifier))))
+                  (assignment_statement
+                    left: (index_expression
+                      object: (identifier)
+                      index: (identifier))
+                    right: (identifier)))
+                alternative: (block
+                  (expression_statement
+                    (method_call_expression
+                      object: (identifier)
+                      method: (identifier)
+                      arguments: (argument_list
+                        (struct_literal
+                          name: (type_identifier)
+                          (struct_field_initializer
+                            name: (property_identifier)
+                            value: (call_expression
+                              function: (identifier)
+                              arguments: (argument_list)))
+                          (struct_field_initializer
+                            name: (property_identifier)
+                            value: (identifier))
+                          (struct_field_initializer
+                            name: (property_identifier)
+                            value: (boolean_literal))))))))
+              (async_transition_statement
+                call: (call_expression
+                  function: (identifier)
+                  arguments: (argument_list
+                    (identifier)))
+                target: (state_identifier)))))))))

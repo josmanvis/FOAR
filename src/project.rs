@@ -307,26 +307,123 @@ pub struct SourceFile {
     pub imports: Vec<String>,
 }
 
-/// `import "<spec>"` statements at the top level of `src`: (spec, byte offset of the string).
-pub fn imports_in(src: &str) -> Vec<(String, usize)> {
+/// A parsed import statement in a `.foar` file.
+#[derive(Debug, Clone)]
+pub struct ParsedImport {
+    pub spec: String,
+    pub offset: usize,
+    /// Optional selective symbol list (`import { TaskRow, Status as S } from "./mod"`).
+    pub symbols: Vec<(String, usize)>,
+}
+
+/// `import "<spec>"` and `import { A, B } from "<spec>"` statements at top level.
+pub fn parsed_imports_in(src: &str) -> Vec<ParsedImport> {
     if !src.contains("import") {
         return Vec::new();
     }
     let Ok(toks) = lex(src) else { return Vec::new() };
     let mut out = Vec::new();
     let mut depth = 0i32;
-    for (i, t) in toks.iter().enumerate() {
+    let mut i = 0;
+    while i < toks.len() {
+        let t = &toks[i];
         let text = &src[t.start..t.end];
         match (t.kind, text) {
             (Kind::Punct, "{") => depth += 1,
             (Kind::Punct, "}") => depth -= 1,
             (Kind::Ident, "import") if depth == 0 => {
                 if let Some(s) = toks.get(i + 1).filter(|s| s.kind == Kind::Str) {
-                    out.push((unescape(&src[s.start..s.end]), s.start));
+                    out.push(ParsedImport {
+                        spec: unescape(&src[s.start..s.end]),
+                        offset: s.start,
+                        symbols: Vec::new(),
+                    });
+                    i += 2;
+                    continue;
+                }
+                // `import { A, B as C } from "./path"`
+                if toks.get(i + 1).is_some_and(|n| &src[n.start..n.end] == "{") {
+                    let mut symbols = Vec::new();
+                    let mut k = i + 2;
+                    while k < toks.len() && &src[toks[k].start..toks[k].end] != "}" {
+                        if toks[k].kind == Kind::Ident {
+                            let sym = src[toks[k].start..toks[k].end].to_string();
+                            let sat = toks[k].start;
+                            k += 1;
+                            if toks.get(k).is_some_and(|n| &src[n.start..n.end] == "as") {
+                                k += 2; // skip `as Alias`
+                            }
+                            symbols.push((sym, sat));
+                        } else {
+                            k += 1;
+                        }
+                    }
+                    // Expect `} from "spec"`
+                    if toks.get(k + 1).is_some_and(|n| &src[n.start..n.end] == "from") {
+                        if let Some(s) = toks.get(k + 2).filter(|s| s.kind == Kind::Str) {
+                            out.push(ParsedImport {
+                                spec: unescape(&src[s.start..s.end]),
+                                offset: s.start,
+                                symbols,
+                            });
+                            i = k + 3;
+                            continue;
+                        }
+                    }
                 }
             }
             _ => {}
         }
+        i += 1;
+    }
+    out
+}
+
+/// `import "<spec>"` statements at the top level of `src`: (spec, byte offset of the string).
+pub fn imports_in(src: &str) -> Vec<(String, usize)> {
+    parsed_imports_in(src).into_iter().map(|pi| (pi.spec, pi.offset)).collect()
+}
+
+/// Collect all top-level exported symbol names declared in `src`.
+pub fn declared_symbols_in(src: &str) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let Ok(toks) = lex(src) else { return out };
+    let mut depth = 0i32;
+    let mut i = 0;
+    while i < toks.len() {
+        let t = &toks[i];
+        let text = &src[t.start..t.end];
+        if t.kind == Kind::Punct && text == "{" {
+            depth += 1;
+        } else if t.kind == Kind::Punct && text == "}" {
+            depth -= 1;
+        } else if depth == 0 && t.kind == Kind::Ident {
+            match text {
+                "view" | "data" | "enum" | "context" | "fn" | "style" | "keyframes" => {
+                    if let Some(n) = toks.get(i + 1).filter(|n| n.kind == Kind::Ident) {
+                        out.insert(src[n.start..n.end].to_string());
+                    }
+                }
+                "lazy" if toks.get(i + 1).is_some_and(|n| &src[n.start..n.end] == "view") => {
+                    if let Some(n) = toks.get(i + 2).filter(|n| n.kind == Kind::Ident) {
+                        out.insert(src[n.start..n.end].to_string());
+                    }
+                }
+                "extern" => {
+                    let mut k = i + 1;
+                    if toks.get(k).is_some_and(|n| &src[n.start..n.end] == "async") {
+                        k += 1;
+                    }
+                    if toks.get(k).is_some_and(|n| &src[n.start..n.end] == "fn") {
+                        if let Some(n) = toks.get(k + 1).filter(|n| n.kind == Kind::Ident) {
+                            out.insert(src[n.start..n.end].to_string());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        i += 1;
     }
     out
 }
@@ -440,7 +537,8 @@ fn visit(
 ) -> Result<(), CompileError> {
     let mut children = Vec::new();
     let mut imports = Vec::new();
-    for (spec, at) in imports_in(&src) {
+    for pi in parsed_imports_in(&src) {
+        let (spec, at) = (pi.spec, pi.offset);
         let (target, preloaded) = if spec.starts_with('@') {
             let cands = package_candidates(&spec, manifest).map_err(|m| located(&path, &src, at, m))?;
             let mut found = None;
@@ -469,6 +567,27 @@ fn visit(
             let t = resolve(&path, &spec).map_err(|m| located(&path, &src, at, m))?;
             (t, None)
         };
+        // Validate selective symbol imports (`import { Foo, Bar } from "..."`)
+        if !pi.symbols.is_empty() {
+            let target_src = preloaded
+                .clone()
+                .or_else(|| files.iter().find(|f| f.path == target).map(|f| f.src.clone()))
+                .or_else(|| load(&target));
+            if let Some(tsrc) = target_src {
+                let exported = declared_symbols_in(&tsrc);
+                for (sym, sym_at) in &pi.symbols {
+                    if !exported.contains(sym) {
+                        let hint = crate::typecheck::did_you_mean(sym, exported.iter().map(|s| s.as_str()));
+                        return Err(located(
+                            &path,
+                            &src,
+                            *sym_at,
+                            format!("[E104] '{}' is not declared in \"{}\"{}", sym, target, hint),
+                        ));
+                    }
+                }
+            }
+        }
         imports.push(target.clone());
         if !seen.insert(target.clone()) {
             continue; // already part of the program (imports may be shared or circular)
@@ -489,8 +608,50 @@ fn visit(
     Ok(())
 }
 
-/// Compiles loaded files as one program.
-pub fn compile_files(files: &[SourceFile]) -> Result<Program, CompileError> {
+/// Fast per-file delimiter check so an unclosed `(`, `[`, or `{` in an
+/// imported file is reported against THAT file instead of blaming the last file.
+fn check_file_delimiters(file: &SourceFile) -> Result<(), CompileError> {
+    let toks = lex(&file.src).map_err(|at| located(&file.path, &file.src, at, "Unexpected character".to_string()))?;
+    let mut stack: Vec<(char, usize)> = Vec::new();
+    for t in &toks {
+        if t.kind != Kind::Punct {
+            continue;
+        }
+        let ch = file.src.as_bytes()[t.start] as char;
+        match ch {
+            '(' | '[' | '{' => stack.push((ch, t.start)),
+            ')' | ']' | '}' => {
+                let want = match ch {
+                    ')' => '(',
+                    ']' => '[',
+                    _ => '{',
+                };
+                match stack.pop() {
+                    Some((open, _)) if open == want => {}
+                    Some((open, at)) => {
+                        let expected = match open { '(' => ')', '[' => ']', _ => '}' };
+                        return Err(located(&file.path, &file.src, at, format!("Expected '{}', got '{}'", expected, ch)));
+                    }
+                    None => {
+                        return Err(located(&file.path, &file.src, t.start, format!("Unexpected closing '{}'", ch)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some((open, at)) = stack.last().copied() {
+        let expected = match open { '(' => ')', '[' => ']', _ => '}' };
+        return Err(located(&file.path, &file.src, at, format!("Unclosed '{}' (expected '{}' before end of file)", open, expected)));
+    }
+    Ok(())
+}
+
+/// Compiles loaded files as one program (with full warnings mapped back to files).
+pub fn compile_files_with_warnings(files: &[SourceFile]) -> Result<(Program, Vec<crate::diagnostics::Diagnostic>), CompileError> {
+    for f in files {
+        check_file_delimiters(f)?;
+    }
     let mut joined = String::new();
     let mut starts = Vec::with_capacity(files.len());
     for f in files {
@@ -498,13 +659,28 @@ pub fn compile_files(files: &[SourceFile]) -> Result<Program, CompileError> {
         joined.push_str(&f.src);
         joined.push('\n');
     }
-    crate::compile(&joined).map_err(|e| {
-        let i = starts.partition_point(|&s| s <= e.offset).saturating_sub(1);
-        match files.get(i) {
-            Some(f) => located(&f.path, &f.src, e.offset - starts[i], e.message),
-            None => e,
-        }
-    })
+    crate::compile_with_warnings(&joined)
+        .map(|(prog, mut warns)| {
+            for w in &mut warns {
+                let i = starts.partition_point(|&s| s <= w.offset).saturating_sub(1);
+                if let Some(f) = files.get(i) {
+                    w.remap_file(&f.path, &f.src, w.offset.saturating_sub(starts[i]));
+                }
+            }
+            (prog, warns)
+        })
+        .map_err(|e| {
+            let i = starts.partition_point(|&s| s <= e.offset).saturating_sub(1);
+            match files.get(i) {
+                Some(f) => located(&f.path, &f.src, e.offset.saturating_sub(starts[i]), e.message),
+                None => e,
+            }
+        })
+}
+
+/// Compiles loaded files as one program.
+pub fn compile_files(files: &[SourceFile]) -> Result<Program, CompileError> {
+    compile_files_with_warnings(files).map(|(p, _)| p)
 }
 
 /// `{"entry": "app.foar", "files": {"app.foar": "...", ...}}` -> program JSON

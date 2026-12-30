@@ -42,7 +42,7 @@
     },
     "styleAtRules": {
       "name": "keyword.other.at-rule.foar",
-      "match": "@(?:hover|focus|focus-within|active|disabled|checked|placeholder|before|after|dark|light|reduced-motion|media|state|use|keyframes|drag-source|drop-over)\\b"
+      "match": "@(?:hover|focus|focus-within|focus-visible|active|disabled|checked|placeholder|backdrop|selection|before|after|dark|light|reduced-motion|media|state|use|keyframes|drag-source|drop-over|first-child|last-child|empty)\\b"
     },
     "eventArrows": {
       "match": "(->)\\s*([a-z_][a-z0-9_]*)\\s*(\\()([A-Za-z_][A-Za-z0-9_]*)(\\))",
@@ -56,15 +56,15 @@
       "patterns": [
         {
           "name": "keyword.control.foar",
-          "match": "\\b(?:view|state|render|effect|on_enter|on_exit|on_error|on_unmount|on_key|transition|emit|match|if|else|for|in|while|loop|return|break|continue|import|use)\\b"
+          "match": "\\b(?:view|lazy|state|initial|terminal|region|render|effect|spawn|on_enter|on_exit|on_error|on_unmount|on_key|on_interval|subscribe|a11y|animate|crossfade|transition|emit|match|if|else|for|in|while|loop|return|break|continue|import|from|use|test)\\b"
         },
         {
           "name": "storage.type.foar",
-          "match": "\\b(?:data|enum|context|store|let|mut|const|extern|fn|theme|style|css)\\b"
+          "match": "\\b(?:data|enum|context|store|let|computed|mut|const|extern|async|fn|theme|style|keyframes|css)\\b"
         },
         {
           "name": "constant.language.foar",
-          "match": "\\b(?:true|false|null|Some|None)\\b"
+          "match": "\\b(?:true|false|null|Some|None|Ok|Err)\\b"
         }
       ]
     },
@@ -72,11 +72,11 @@
       "patterns": [
         {
           "name": "support.class.element.foar",
-          "match": "\\b(?:Text|Button|Input|TextArea|Checkbox|RichText|Image|Spinner|Row|Column|List|If|Else|Match|Router|Route|Link|Slot|Portal|Catch|Fallback|Form|Select|Option|Slider|Progress|Island|Host|Video|Canvas|Svg)\\b"
+          "match": "\\b(?:Text|Heading|Button|Input|TextArea|Checkbox|RichText|Image|Spinner|Row|Column|List|VirtualList|If|Else|Match|Router|Route|Link|Slot|Portal|Catch|Fallback|Dialog|Form|Select|Option|Slider|Progress|Island|Host|Video|Audio|Canvas|Svg|Iframe|El|Span|P|Ul|Ol|Li|Label|Code|Pre|Header|Nav|Main|Aside|Footer|Section|Article|Details|Summary|Table|Thead|Tbody|Tfoot|Tr|Th|Td|Path|Circle|Rect|Line|Polyline|Polygon|G|Defs|Use|SvgPath|SvgCircle|SvgRect|SvgLine|SvgPolyline|SvgPolygon|SvgGroup|SvgDefs|SvgUse|SvgText)\\b"
         },
         {
           "name": "support.function.builtin.foar",
-          "match": "\\b(?:navigate|replace|t|t_key|random_uuid)\\b"
+          "match": "\\b(?:navigate|replace|announce|focus|t|t_key|random_uuid)\\b"
         }
       ]
     },
@@ -84,7 +84,7 @@
       "patterns": [
         {
           "name": "storage.type.primitive.foar",
-          "match": "\\b(?:String|bool|i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64|Void|Vec|Option|Promise|Record|Route|CatchError|any)\\b"
+          "match": "\\b(?:String|bool|i8|i16|i32|i64|isize|u8|u16|u32|u64|usize|f32|f64|Void|Vec|Option|Result|Promise|Record|Fn|Route|CatchError|any)\\b"
         },
         {
           "name": "entity.name.type.foar",

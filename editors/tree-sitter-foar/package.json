@@ -1,0 +1,22 @@
+{
+  "name": "tree-sitter-foar",
+  "version": "0.1.0",
+  "description": "Tree-sitter grammar for FOAR (State-Machine UI Language)",
+  "keywords": [
+    "incremental",
+    "parsing",
+    "tree-sitter",
+    "foar"
+  ],
+  "license": "MIT",
+  "main": "bindings/node",
+  "files": [
+    "grammar.js",
+    "queries",
+    "src"
+  ],
+  "scripts": {
+    "generate": "tree-sitter generate",
+    "test": "tree-sitter test"
+  }
+}

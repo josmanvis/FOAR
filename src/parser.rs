@@ -1,8 +1,9 @@
 //! Recursive-descent parser for .foar sources.
 use crate::ast::*;
 use crate::css::{self, Ctx, Hoisted, NestedKind, StyleBlock, Value};
+use crate::diagnostics::Diagnostic;
 use crate::lexer::{lex, Kind, Token};
-use crate::transpile::rust_idioms_to_js;
+use crate::transpile::{is_js_reserved_word, rust_idioms_to_js};
 use serde_json::{Map, Value as J};
 
 #[path = "matching.rs"]
@@ -73,6 +74,16 @@ pub struct Parser<'s> {
     emits: std::cell::RefCell<std::collections::HashMap<String, std::collections::HashSet<String>>>,
     /// active lexical locals in the current render tree (List / Route bindings)
     render_locals: Vec<(String, Option<String>)>,
+    /// non-fatal warnings collected during parsing (e.g. static WCAG CSS lints W302/W303/W304)
+    warnings: Vec<Diagnostic>,
+    /// current view uses `@state` rules (requires a host element wrapper)
+    view_uses_state_style: bool,
+    /// nesting depth inside `Svg { ... }` so bare SVG child primitives (`Path`, `Line`, ...) don't collide with user views
+    in_svg_depth: usize,
+    /// active region name while parsing `region Name { ... }`
+    cur_region: Option<String>,
+    /// top-level `view Name` declarations pre-scanned so user views can cleanly shadow HTML5 semantic tags (e.g. `view Header`)
+    declared_views: std::collections::HashSet<String>,
 }
 
 /// Elements the runtime provides (web/foar-runtime.js mountNode/mountElement).
@@ -103,17 +114,99 @@ pub fn is_dom_event(name: &str) -> bool {
     DOM_EVENTS.contains(&name) || name.strip_suffix("_capture").is_some_and(|b| DOM_EVENTS.contains(&b))
 }
 
-const BUILTIN_ELEMENTS: &[&str] = &[
+const CORE_BUILTIN_ELEMENTS: &[&str] = &[
+    // Core UI & layout (reserved: views cannot reuse these names)
     "Text", "Heading", "Button", "Input", "TextArea", "Checkbox", "RichText", "Image", "Spinner",
-    "Row", "Column", "List", "If", "Match", "Router", "Route", "Link", "Slot", "Portal", "Catch",
+    "Row", "Column", "List", "VirtualList", "If", "Match", "Router", "Route", "Link", "Slot", "Portal", "Catch",
     "Form", "Select", "Option", "Slider", "Progress", "Island", "Dialog",
-    "Host", "Video", "Canvas", "Svg",
+    "Host", "Video", "Audio", "Canvas", "Svg", "Iframe", "El",
+    // Prefixed inline SVG primitives
+    "SvgPath", "SvgCircle", "SvgRect", "SvgLine", "SvgPolyline", "SvgPolygon", "SvgGroup", "SvgDefs", "SvgUse", "SvgText",
 ];
+
+/// Semantic HTML5 & Table built-ins. Automatically available unless the program declares a custom `view` with the same name (e.g. `view Header`).
+const HTML_SEMANTIC_ELEMENTS: &[&str] = &[
+    "Span", "P", "Ul", "Ol", "Li", "Label", "Code", "Pre",
+    "Header", "Nav", "Main", "Aside", "Footer", "Section", "Article", "Details", "Summary",
+    "Table", "Thead", "Tbody", "Tfoot", "Tr", "Th", "Td",
+];
+
+/// Bare SVG child primitives allowed lexically inside `Svg { ... }` without colliding with top-level user view names like `view Line`.
+const SVG_CHILD_ELEMENTS: &[&str] = &[
+    "Path", "Circle", "Rect", "Line", "Polyline", "Polygon", "G", "Defs", "Use",
+];
+
+const UNIVERSAL_ATTRS: &[&str] = &[
+    "key", "label", "role", "aria", "data", "attrs", "title", "tab_index",
+    "drag", "drag_text", "class", "id", "slot", "disabled", "autofocus",
+    "enter", "exit", "ref", "morph", "interactive",
+];
+
+fn allowed_named_args(tag: &str) -> &'static [&'static str] {
+    match tag {
+        "Heading" => &["level", "text"],
+        "Button" => &["type", "text"],
+        "Link" => &["to", "href", "replace", "target", "rel"],
+        "Input" => &["value", "placeholder", "secure", "type", "name", "readonly", "required", "maxlength", "minlength", "pattern", "autocomplete", "accept", "multiple", "min", "max", "step"],
+        "TextArea" => &["value", "placeholder", "name", "rows", "cols", "readonly", "required", "maxlength"],
+        "Checkbox" => &["checked", "name", "required", "indeterminate"],
+        "RichText" => &["value", "placeholder", "editable"],
+        "Image" => &["src", "alt", "width", "height", "loading", "decoding", "referrer_policy", "crossorigin"],
+        "Host" => &["name", "props"],
+        "Video" => &["src", "src_object", "poster", "preload", "controls", "autoplay", "loop", "muted", "playsinline", "width", "height"],
+        "Audio" => &["src", "src_object", "preload", "controls", "autoplay", "loop", "muted"],
+        "Canvas" => &["width", "height"],
+        "Svg" => &["view_box", "width", "height", "preserve_aspect_ratio", "fill", "stroke", "stroke_width"],
+        "Path" | "SvgPath" => &["d", "fill", "stroke", "stroke_width", "stroke_linecap", "stroke_linejoin", "opacity", "transform", "fill_rule", "clip_rule"],
+        "Circle" | "SvgCircle" => &["cx", "cy", "r", "fill", "stroke", "stroke_width", "opacity", "transform"],
+        "Rect" | "SvgRect" => &["x", "y", "width", "height", "rx", "ry", "fill", "stroke", "stroke_width", "opacity", "transform"],
+        "Line" | "SvgLine" => &["x1", "y1", "x2", "y2", "stroke", "stroke_width", "stroke_linecap", "opacity", "transform"],
+        "Polyline" | "Polygon" | "SvgPolyline" | "SvgPolygon" => &["points", "fill", "stroke", "stroke_width", "stroke_linecap", "stroke_linejoin", "opacity", "transform"],
+        "G" | "SvgGroup" => &["fill", "stroke", "stroke_width", "opacity", "transform", "clip_path"],
+        "Defs" | "SvgDefs" => &[],
+        "Use" | "SvgUse" => &["href", "x", "y", "width", "height", "fill", "transform"],
+        "SvgText" => &["x", "y", "dx", "dy", "fill", "font_size", "text_anchor", "dominant_baseline"],
+        "Iframe" => &["src", "srcdoc", "sandbox", "allow", "loading", "width", "height"],
+        "Dialog" => &["open"],
+        "Form" => &["action", "method", "novalidate"],
+        "Select" => &["value", "name", "multiple", "required"],
+        "Option" => &["value", "selected"],
+        "Slider" => &["value", "min", "max", "step", "name"],
+        "Progress" => &["value", "max"],
+        "Portal" => &["target"],
+        "Slot" => &["name"],
+        "Route" => &["path"],
+        "Island" => &["client"],
+        "List" => &["empty", "key"],
+        "VirtualList" => &["empty", "key", "item_height", "height", "overscan"],
+        "El" => &["tag"],
+        "Label" => &["for", "html_for"],
+        "Details" => &["open"],
+        "Th" | "Td" => &["colspan", "rowspan", "scope"],
+        _ => &[],
+    }
+}
 
 impl<'s> Parser<'s> {
     pub fn new(src: &'s str) -> PResult<Self> {
         let toks = lex(src).map_err(|at| err_at(src, at, "Unexpected character".to_string()))?;
         let enums = matching::prescan_enums(src, &toks);
+        let mut declared_views = std::collections::HashSet::new();
+        let mut depth = 0i32;
+        for i in 0..toks.len() {
+            let t = &src[toks[i].start..toks[i].end];
+            if toks[i].kind != Kind::Str && toks[i].kind != Kind::Eof {
+                if t == "{" { depth += 1; }
+                else if t == "}" { depth -= 1; }
+                else if depth == 0 && t == "view" {
+                    if let Some(next) = toks.get(i + 1) {
+                        if next.kind == Kind::Ident {
+                            declared_views.insert(src[next.start..next.end].to_string());
+                        }
+                    }
+                }
+            }
+        }
         Ok(Self {
             src,
             toks,
@@ -135,7 +228,22 @@ impl<'s> Parser<'s> {
             view_event_refs: Vec::new(),
             emits: Default::default(),
             render_locals: Vec::new(),
+            warnings: Vec::new(),
+            view_uses_state_style: false,
+            in_svg_depth: 0,
+            cur_region: None,
+            declared_views,
         })
+    }
+
+    fn is_builtin_element(&self, tag: &str) -> bool {
+        CORE_BUILTIN_ELEMENTS.contains(&tag)
+            || (HTML_SEMANTIC_ELEMENTS.contains(&tag) && !self.declared_views.contains(tag))
+            || (self.in_svg_depth > 0 && SVG_CHILD_ELEMENTS.contains(&tag))
+    }
+
+    pub fn take_warnings(&mut self) -> Vec<Diagnostic> {
+        std::mem::take(&mut self.warnings)
     }
 
     // ---- token helpers ----------------------------------------------------
@@ -220,7 +328,11 @@ impl<'s> Parser<'s> {
     }
 
     // ---- program ----------------------------------------------------------
-    pub fn parse_program(mut self) -> PResult<Program> {
+    pub fn parse_program(self) -> PResult<Program> {
+        self.parse_program_with_warnings().map(|(p, _)| p)
+    }
+
+    pub fn parse_program_with_warnings(mut self) -> PResult<(Program, Vec<Diagnostic>)> {
         let mut data_decls = Vec::new();
         let mut views = Vec::new();
         // CSS is emitted by kind, not in file order, so splitting a program into
@@ -231,16 +343,17 @@ impl<'s> Parser<'s> {
         let mut externs = Vec::new();
         let mut functions = Vec::new();
         let mut contexts = Vec::new();
+        let mut tests = Vec::new();
         while !self.at_end() {
             let first = self.hoisted.rules.len();
             let kind = match self.text(self.peek()) {
                 "theme" => 0,
                 "style" => 1,
-                "@keyframes" => 2,
+                "@keyframes" | "keyframes" => 2,
                 "css" => 3,
                 _ => 4,
             };
-            self.parse_top_level(&mut data_decls, &mut views, &mut enums, &mut externs, &mut functions, &mut contexts)?;
+            self.parse_top_level(&mut data_decls, &mut views, &mut enums, &mut externs, &mut functions, &mut contexts, &mut tests)?;
             if let Some(e) = self.deferred.borrow_mut().take() {
                 return Err(e);
             }
@@ -256,7 +369,11 @@ impl<'s> Parser<'s> {
         // A tag that is neither a built-in element nor a declared view: usually a
         // missing import or a renamed view.
         let view_names: std::collections::HashSet<&str> = views.iter().map(|v| v.name.as_str()).collect();
-        if let Some((tag, at)) = self.tag_refs.iter().find(|(t, _)| !view_names.contains(t.as_str()) && !BUILTIN_ELEMENTS.contains(&t.as_str())) {
+        if let Some((tag, at)) = self.tag_refs.iter().find(|(t, _)| {
+            !view_names.contains(t.as_str())
+                && !CORE_BUILTIN_ELEMENTS.contains(&t.as_str())
+                && !HTML_SEMANTIC_ELEMENTS.contains(&t.as_str())
+        }) {
             let hint = if tag.starts_with(|c: char| c.is_ascii_uppercase()) { " (is the file that declares it imported?)" } else { "" };
             return Err(err_at(self.src, *at, format!("Unknown view or element '{}'{}", tag, hint)));
         }
@@ -281,7 +398,43 @@ impl<'s> Parser<'s> {
         if let Some(e) = self.deferred.borrow_mut().take() {
             return Err(e);
         }
-        Ok(Program { kind: "Program", data_decls, enums, externs, functions, contexts, views, css: self.hoisted.css() })
+        let full_css = self.hoisted.css();
+        for v in &mut views {
+            let view_cls = format!(".f4-view-{}", v.name);
+            if full_css.contains(&view_cls) {
+                v.wrapperless = false;
+                continue;
+            }
+            // Also collapse views whose only style is the legacy `style { display: contents; }` workaround
+            if !v.wrapperless && v.states.iter().all(|s| s.a11y.is_none()) {
+                if let Some(st) = &v.style {
+                    if st.dynamic.is_empty() && st.cls.as_deref() == Some(&format!("f4-{}", v.name)) {
+                        let own_sel = format!(".f4-{0}.f4-{0}", v.name);
+                        let matching_rules: Vec<&String> = self.hoisted.rules.iter().filter(|r| r.contains(&own_sel)).collect();
+                        if matching_rules.len() == 1 && matching_rules[0].as_str() == format!("{}{{display:contents}}", own_sel) {
+                            v.wrapperless = true;
+                            v.style = None;
+                        }
+                    }
+                }
+            }
+        }
+        let program = Program { kind: "Program", data_decls, enums, externs, functions, contexts, views, css: full_css, tests };
+        let mut warnings = self.warnings;
+        let (_graphs, fsm_diags) = crate::fsm::verify_program(self.src, &program);
+        for d in fsm_diags {
+            if d.severity == crate::diagnostics::Severity::Error {
+                return Err(d.to_compile_error());
+            }
+            warnings.push(d);
+        }
+        for d in crate::a11y::check_program_a11y(self.src, &program) {
+            if d.severity == crate::diagnostics::Severity::Error {
+                return Err(d.to_compile_error());
+            }
+            warnings.push(d);
+        }
+        Ok((program, warnings))
     }
 
     fn parse_top_level(
@@ -292,12 +445,30 @@ impl<'s> Parser<'s> {
         externs: &mut Vec<ExternDecl>,
         functions: &mut Vec<FnDecl>,
         contexts: &mut Vec<ContextDecl>,
+        tests: &mut Vec<TestDecl>,
     ) -> PResult<()> {
         {
             if self.is("import") && self.peek_at(1).kind == Kind::Str {
-                // `import "./components/Row.foar"`: resolved by crate::project
-                // before parsing; the imported files are part of this source.
+                // `import "./components/Row.foar"`
                 self.advance();
+                self.advance();
+                self.eat(";");
+            } else if self.is("import") && self.is_at(1, "{") {
+                // Scoped named import: `import { TaskRow, Status as S } from "./task_row.foar";`
+                self.advance(); // import
+                self.expect("{")?;
+                while !self.at_end() && !self.is("}") {
+                    self.expect_ident()?;
+                    if self.eat("as") {
+                        self.expect_ident()?;
+                    }
+                    self.eat(",");
+                }
+                self.expect("}")?;
+                self.expect("from")?;
+                if self.peek().kind != Kind::Str {
+                    return self.err("Expected module path string after `from`");
+                }
                 self.advance();
                 self.eat(";");
             } else if self.is("extern") {
@@ -310,15 +481,22 @@ impl<'s> Parser<'s> {
                 data_decls.push(self.parse_data()?);
             } else if self.is("enum") {
                 enums.push(self.parse_enum()?);
+            } else if self.is("lazy") && self.is_at(1, "view") {
+                self.advance();
+                let mut v = self.parse_view()?;
+                v.is_lazy = true;
+                views.push(v);
             } else if self.is("view") {
                 views.push(self.parse_view()?);
+            } else if self.is("test") && self.peek_at(1).kind == Kind::Str {
+                tests.push(self.parse_test()?);
             } else if self.is("theme") {
                 self.parse_theme()?;
             } else if self.is("style") && self.peek_at(1).kind == Kind::Ident && self.is_at(2, "{") {
                 self.parse_named_style()?;
             } else if self.is("css") && self.is_at(1, "{") {
                 self.parse_raw_css()?;
-            } else if self.is("@keyframes") {
+            } else if self.is("@keyframes") || self.is("keyframes") {
                 self.advance();
                 self.parse_keyframes_body()?;
             } else {
@@ -326,6 +504,15 @@ impl<'s> Parser<'s> {
             }
         }
         Ok(())
+    }
+
+    fn parse_test(&mut self) -> PResult<TestDecl> {
+        self.expect("test")?;
+        let tok = self.advance();
+        let name = crate::lexer::unescape(self.text(&tok));
+        let body = self.parse_balanced_braces()?;
+        let js_body = if body.is_empty() { String::new() } else { rust_idioms_to_js(&self.raw_join(&body, true)) };
+        Ok(TestDecl { name, js_body })
     }
 
     fn parse_fn(&mut self) -> PResult<FnDecl> {
@@ -368,11 +555,14 @@ impl<'s> Parser<'s> {
         let mut stores = Vec::new();
         let mut derived = Vec::new();
         let mut effects = Vec::new();
+        let mut subscriptions = Vec::new();
+        let mut regions = Vec::new();
         while !self.at_end() && !self.is("}") {
             if self.is("store") {
                 self.advance();
                 let sat = self.peek().start;
                 let sname = self.expect_ident()?;
+                self.check_binding_ident(&sname, sat, false)?;
                 let store_type = if self.eat(":") { self.parse_type()? } else { "any".to_string() };
                 self.expect("=")?;
                 let mut init = Vec::new();
@@ -396,6 +586,7 @@ impl<'s> Parser<'s> {
                 self.advance();
                 let dat = self.peek().start;
                 let dname = self.expect_ident()?;
+                self.check_binding_ident(&dname, dat, false)?;
                 let derived_type = if self.eat(":") { self.parse_type()? } else { "any".to_string() };
                 self.expect("=")?;
                 let mut expr = Vec::new();
@@ -417,17 +608,22 @@ impl<'s> Parser<'s> {
                 derived.push(Derived { name: dname, derived_type, expr: self.join_js(&expr) });
             } else if self.is("effect") {
                 effects.push(self.parse_effect()?);
+            } else if self.is("on_interval") || self.is("subscribe") {
+                subscriptions.push(self.parse_subscription()?);
+            } else if self.is("region") {
+                regions.push(self.parse_region()?);
             } else {
                 return self.err(format!("Unexpected token '{}' inside context {}", self.describe(), name));
             }
         }
         self.expect("}")?;
         self.cur_view = None;
-        Ok(ContextDecl { name, stores, derived, effects })
+        Ok(ContextDecl { name, stores, derived, effects, subscriptions, regions })
     }
 
     fn parse_extern(&mut self) -> PResult<ExternDecl> {
         self.expect("extern")?;
+        let is_async = self.eat("async");
         self.expect("fn")?;
         let name = self.declare("Extern function")?;
         self.expect("(")?;
@@ -442,7 +638,7 @@ impl<'s> Parser<'s> {
         self.expect(")")?;
         let return_type = if self.eat("->") { self.parse_type()? } else { "Void".to_string() };
         self.eat(";");
-        Ok(ExternDecl { name, params, return_type })
+        Ok(ExternDecl { name, params, return_type, is_async })
     }
 
     fn parse_type_params(&mut self) -> PResult<Vec<String>> {
@@ -458,7 +654,34 @@ impl<'s> Parser<'s> {
     }
 
     fn parse_type(&mut self) -> PResult<String> {
+        // Function type `(A, B) -> R` or unit type `()`
+        if self.eat("(") {
+            let mut arg_types = Vec::new();
+            while !self.at_end() && !self.is(")") {
+                arg_types.push(self.parse_type()?);
+                self.eat(",");
+            }
+            self.expect(")")?;
+            if self.eat("->") {
+                let ret = self.parse_type()?;
+                return Ok(format!("Fn({}) -> {}", arg_types.join(", "), ret));
+            }
+            if arg_types.is_empty() {
+                return Ok("()".to_string());
+            }
+            return Ok(arg_types.join(", "));
+        }
         let base = self.expect_ident()?;
+        if base == "Fn" && self.eat("(") {
+            let mut arg_types = Vec::new();
+            while !self.at_end() && !self.is(")") {
+                arg_types.push(self.parse_type()?);
+                self.eat(",");
+            }
+            self.expect(")")?;
+            let ret = if self.eat("->") { self.parse_type()? } else { "Void".to_string() };
+            return Ok(format!("Fn({}) -> {}", arg_types.join(", "), ret));
+        }
         if self.eat("<") {
             let mut inner = vec![self.parse_type()?];
             while self.eat(",") {
@@ -468,6 +691,24 @@ impl<'s> Parser<'s> {
             return Ok(format!("{}<{}>", base, inner.join(", ")));
         }
         Ok(base)
+    }
+
+    fn check_binding_ident(&self, name: &str, at: usize, is_view_param: bool) -> PResult<()> {
+        if is_js_reserved_word(name) {
+            return Err(err_at(
+                self.src,
+                at,
+                format!("'{}' is a JavaScript reserved word and cannot be used as an identifier (use '{}_name' or rename it)", name, name),
+            ));
+        }
+        if is_view_param && name == "slot" {
+            return Err(err_at(
+                self.src,
+                at,
+                "'slot' is reserved for named Slot projection (`slot: \"header\"`) and cannot be a view prop name: rename the prop (e.g. `at` or `slot_name`)".to_string(),
+            ));
+        }
+        Ok(())
     }
 
     /// A top-level name (view or data type); each may be declared once per program.
@@ -502,17 +743,20 @@ impl<'s> Parser<'s> {
         self.expect("view")?;
         let name_at = self.peek().start;
         let name = self.declare("View")?;
-        if BUILTIN_ELEMENTS.contains(&name.as_str()) || name == "Else" || name == "Fallback" {
+        if CORE_BUILTIN_ELEMENTS.contains(&name.as_str()) || name == "Else" || name == "Fallback" {
             return Err(err_at(self.src, name_at, format!("'{}' is a built-in element: give the view another name", name)));
         }
         let type_params = self.parse_type_params()?;
         self.cur_view = Some(name.clone());
         self.cls_counter = 0;
+        self.view_uses_state_style = false;
         self.var_types.clear();
         let mut params = Vec::new();
         if self.eat("(") {
             while !self.at_end() && !self.is(")") {
+                let pat = self.peek().start;
                 let pname = self.expect_ident()?;
+                self.check_binding_ident(&pname, pat, true)?;
                 self.expect(":")?;
                 let param_type = self.parse_type()?;
                 // `check: bool = false`: the prop becomes optional
@@ -540,6 +784,7 @@ impl<'s> Parser<'s> {
         let mut on_unmount = None;
         let mut animations: Vec<(StateAnim, usize, usize)> = Vec::new();
         let mut states = Vec::new();
+        let mut regions = Vec::new();
         while !self.at_end() && !self.is("}") {
             if self.is("use") {
                 self.advance();
@@ -553,6 +798,7 @@ impl<'s> Parser<'s> {
                 self.advance();
                 let sat = self.peek().start;
                 let sname = self.expect_ident()?;
+                self.check_binding_ident(&sname, sat, false)?;
                 let store_type = if self.eat(":") { self.parse_type()? } else { "any".to_string() };
                 self.expect("=")?;
                 let mut init = Vec::new();
@@ -572,11 +818,12 @@ impl<'s> Parser<'s> {
                     at: init.first().map(|t| t.start).unwrap_or(sat),
                 });
                 stores.push(Store { name: sname, store_type, init_expr: self.join_js(&init) });
-            } else if self.is("let") {
-                // `let total = items.len();` — a derived value, recomputed on every update
+            } else if self.is("let") || self.is("computed") {
+                // `let total = items.len();` (or `computed total = ...;`) — derived reactive value
                 self.advance();
                 let dat = self.peek().start;
                 let dname = self.expect_ident()?;
+                self.check_binding_ident(&dname, dat, false)?;
                 let derived_type = if self.eat(":") { self.parse_type()? } else { "any".to_string() };
                 self.expect("=")?;
                 let mut expr = Vec::new();
@@ -597,14 +844,19 @@ impl<'s> Parser<'s> {
                 });
                 derived.push(Derived { name: dname, derived_type, expr: self.join_js(&expr) });
             } else if self.is("style") {
+                let st_at = self.peek().start;
                 self.advance();
                 self.expect("{")?;
                 let block = self.parse_style_block()?;
                 self.expect("}")?;
+                self.record_style_a11y(&block, st_at, false);
                 let ctx = Ctx { view: Some(&name), is_host: true, allow_dynamic: true };
-                style = Some(self.compile_style(&block, &format!("f4-{}", name), &ctx)?);
+                style = Some(self.compile_style(&block, &format!("f4-{}", name), &ctx, false)?);
             } else if self.is("animate") {
                 animations.push(self.parse_animate()?);
+            } else if self.is("keyframes") || self.is("@keyframes") {
+                self.advance();
+                self.parse_keyframes_body()?;
             } else if self.is("on_unmount") {
                 self.advance();
                 let body = self.parse_balanced_braces()?;
@@ -614,7 +866,9 @@ impl<'s> Parser<'s> {
                     tokens: body.clone(),
                 });
                 on_unmount = Some(self.effect_body(&body));
-            } else if self.is("state") {
+            } else if self.is("region") {
+                regions.push(self.parse_region()?);
+            } else if self.is("state") || (self.is("initial") && self.is_at(1, "state")) || (self.is("terminal") && self.is_at(1, "state")) {
                 states.push(self.parse_state()?);
             } else {
                 return self.err(format!("Unexpected token '{}' inside view {}", self.describe(), name));
@@ -636,8 +890,196 @@ impl<'s> Parser<'s> {
             }
             verified_anims.push(anim);
         }
+        let initial_state = states.iter().find(|s| s.is_initial).map(|s| s.name.clone());
+        // A view with no host style, no @state rules, and no state-level a11y wrapper
+        // can mount wrapperless (comment-anchor fragment) when used as a sub-view.
+        let has_state_a11y = states.iter().any(|s| s.a11y.is_some());
+        let wrapperless = style.is_none() && !self.view_uses_state_style && !has_state_a11y;
         self.cur_view = None;
-        Ok(ViewDecl { kind: "ViewDecl", name, type_params, params, uses, stores, derived, style, animations: verified_anims, on_unmount, states })
+        Ok(ViewDecl {
+            kind: "ViewDecl",
+            name,
+            type_params,
+            params,
+            uses,
+            stores,
+            derived,
+            style,
+            animations: verified_anims,
+            on_unmount,
+            states,
+            is_lazy: false,
+            wrapperless,
+            initial_state,
+            regions,
+        })
+    }
+
+    fn record_style_a11y(&mut self, block: &StyleBlock, at: usize, is_spinner: bool) {
+        for issue in css::check_style_a11y(block, is_spinner) {
+            self.warnings.push(
+                Diagnostic::warning(self.src, at, 1, issue.code, issue.message).with_hint(issue.hint),
+            );
+        }
+    }
+
+    /// Orthogonal / parallel state machine region inside a view or context:
+    /// `region Mic { initial state Unmuted { effect Toggle() { transition Muted; } } state Muted { ... } }`
+    fn parse_region(&mut self) -> PResult<RegionDecl> {
+        self.expect("region")?;
+        let rname = self.expect_ident()?;
+        let prev_region = self.cur_region.replace(rname.clone());
+        self.expect("{")?;
+        let mut rstates = Vec::new();
+        while !self.at_end() && !self.is("}") {
+            let is_initial = self.eat("initial");
+            let is_terminal = self.eat("terminal");
+            self.expect("state")?;
+            let sname = self.expect_ident()?;
+            let mut params = Vec::new();
+            if self.eat("(") {
+                while !self.at_end() && !self.is(")") {
+                    let pname = self.expect_ident()?;
+                    self.expect(":")?;
+                    let pty = self.parse_type()?;
+                    self.eat(",");
+                    params.push(Param { name: pname, param_type: pty, default: None });
+                }
+                self.expect(")")?;
+            }
+            let mut effects = Vec::new();
+            let mut on_enter = None;
+            let mut on_exit = None;
+            if self.eat("{") {
+                while !self.at_end() && !self.is("}") {
+                    if self.is("effect") {
+                        effects.push(self.parse_effect()?);
+                    } else if self.is("on_enter") {
+                        self.advance();
+                        let body = self.parse_balanced_braces()?;
+                        if let Some(view) = &self.cur_view {
+                            self.check_items.push(crate::typecheck::CheckItem::RegionEffectBody {
+                                view: view.clone(),
+                                region: rname.clone(),
+                                params: params.clone(),
+                                tokens: body.clone(),
+                            });
+                        }
+                        on_enter = Some(self.effect_body(&body));
+                    } else if self.is("on_exit") {
+                        self.advance();
+                        let body = self.parse_balanced_braces()?;
+                        if let Some(view) = &self.cur_view {
+                            self.check_items.push(crate::typecheck::CheckItem::RegionEffectBody {
+                                view: view.clone(),
+                                region: rname.clone(),
+                                params: params.clone(),
+                                tokens: body.clone(),
+                            });
+                        }
+                        on_exit = Some(self.effect_body(&body));
+                    } else {
+                        self.cur_region = prev_region;
+                        return self.err(format!("Unexpected token '{}' in region state {}.{}", self.describe(), rname, sname));
+                    }
+                }
+                self.expect("}")?;
+            } else {
+                self.eat(";");
+            }
+            rstates.push(RegionStateDecl { name: sname, is_initial, is_terminal, params, effects, on_enter, on_exit });
+        }
+        self.cur_region = prev_region;
+        self.expect("}")?;
+        if rstates.is_empty() {
+            return self.err(format!("Region '{}' must declare at least one state", rname));
+        }
+        let initial_state = rstates
+            .iter()
+            .find(|s| s.is_initial)
+            .map(|s| s.name.clone())
+            .unwrap_or_else(|| rstates[0].name.clone());
+        Ok(RegionDecl { name: rname, initial_state, states: rstates })
+    }
+
+    /// First-class reactive subscription:
+    /// - `on_interval(3000) { ... }`
+    /// - `subscribe stream_expr { msg => { ... } }`
+    fn parse_subscription(&mut self) -> PResult<SubscriptionDecl> {
+        if self.eat("on_interval") {
+            self.expect("(")?;
+            let mut ms_toks = Vec::new();
+            let mut depth = 0i32;
+            while !self.at_end() {
+                if depth == 0 && self.is(")") {
+                    break;
+                }
+                if self.is("(") || self.is("[") || self.is("{") { depth += 1; }
+                else if self.is(")") || self.is("]") || self.is("}") { depth -= 1; }
+                ms_toks.push(self.advance());
+            }
+            self.expect(")")?;
+            let source_expr = self.join_js(&ms_toks);
+            let body_toks = self.parse_balanced_braces()?;
+            if let Some(view) = &self.cur_view {
+                self.check_items.push(crate::typecheck::CheckItem::EffectBody {
+                    view: view.clone(),
+                    params: Vec::new(),
+                    tokens: body_toks.clone(),
+                });
+            }
+            let body = self.effect_body(&body_toks);
+            return Ok(SubscriptionDecl { kind: "interval".to_string(), source_expr, binding: None, body });
+        }
+        self.expect("subscribe")?;
+        let mut src_toks = Vec::new();
+        let mut depth = 0i32;
+        while !self.at_end() {
+            if depth == 0 && self.is("{") {
+                break;
+            }
+            if self.is("(") || self.is("[") { depth += 1; }
+            else if self.is(")") || self.is("]") { depth -= 1; }
+            src_toks.push(self.advance());
+        }
+        let source_expr = self.join_js(&src_toks);
+        self.expect("{")?;
+        let mut binding = None;
+        let mut params = Vec::new();
+        if self.peek().kind == Kind::Ident && self.is_at(1, "=>") {
+            let b = self.expect_ident()?;
+            self.expect("=>")?;
+            binding = Some(b.clone());
+            params.push(Param { name: b, param_type: "any".to_string(), default: None });
+        }
+        let body_toks = if self.is("{") {
+            let inner = self.parse_balanced_braces()?;
+            self.expect("}")?;
+            inner
+        } else {
+            let mut inner = Vec::new();
+            let mut d = 1i32;
+            while !self.at_end() && d > 0 {
+                if self.is("{") { d += 1; }
+                else if self.is("}") {
+                    d -= 1;
+                    if d == 0 { break; }
+                }
+                inner.push(self.advance());
+            }
+            self.expect("}")?;
+            inner
+        };
+        if let Some(view) = &self.cur_view {
+            self.check_items.push(crate::typecheck::CheckItem::EffectBody {
+                view: view.clone(),
+                params: params.clone(),
+                tokens: body_toks.clone(),
+            });
+        }
+        let mut body = self.effect_body(&body_toks);
+        body.params = params;
+        Ok(SubscriptionDecl { kind: "stream".to_string(), source_expr, binding, body })
     }
 
     /// `animate From -> To { enter: fade-up; exit: fade; duration: 180ms; easing: spring; }`
@@ -654,6 +1096,7 @@ impl<'s> Parser<'s> {
         let mut exit = None;
         let mut duration = None;
         let mut easing = None;
+        let mut reduced = None;
         while !self.at_end() && !self.is("}") {
             let key_at = self.peek().start;
             let key = self.expect_ident()?;
@@ -688,21 +1131,22 @@ impl<'s> Parser<'s> {
                     duration = Some(ms);
                 }
                 "easing" => easing = Some(raw),
+                "reduced" => reduced = Some(raw),
                 _ => {
                     return Err(err_at(
                         self.src,
                         key_at,
-                        format!("Unknown animate property '{}': use enter, exit, duration, easing, or crossfade", key),
+                        format!("Unknown animate property '{}': use enter, exit, duration, easing, reduced, or crossfade", key),
                     ));
                 }
             }
         }
         self.expect("}")?;
-        Ok((StateAnim { from, to, enter, exit, duration, easing }, from_at, to_at))
+        Ok((StateAnim { from, to, enter, exit, duration, easing, reduced }, from_at, to_at))
     }
 
-    fn compile_style(&mut self, block: &StyleBlock, cls: &str, ctx: &Ctx) -> PResult<Style> {
-        css::compile_block(block, cls, ctx, &mut self.hoisted).map_err(|m| err_at(self.src, self.peek().start, m))
+    fn compile_style(&mut self, block: &StyleBlock, cls: &str, ctx: &Ctx, dedup: bool) -> PResult<Style> {
+        css::compile_block_opts(block, cls, ctx, &mut self.hoisted, dedup).map_err(|m| err_at(self.src, self.peek().start, m))
     }
 
     fn parse_opt_hook_params(&mut self, default_type: &str) -> PResult<Vec<Param>> {
@@ -720,8 +1164,29 @@ impl<'s> Parser<'s> {
     }
 
     fn parse_state(&mut self) -> PResult<StateDecl> {
+        let is_initial = self.eat("initial");
+        let is_terminal = self.eat("terminal");
         self.expect("state")?;
         let name = self.expect_ident()?;
+        // Optional typed state payload parameters: `state SaveError(message: String)`
+        let mut params = Vec::new();
+        if self.eat("(") {
+            while !self.at_end() && !self.is(")") {
+                let pat = self.peek().start;
+                let pname = self.expect_ident()?;
+                self.check_binding_ident(&pname, pat, false)?;
+                self.expect(":")?;
+                let param_type = self.parse_type()?;
+                self.eat(",");
+                params.push(Param { name: pname, param_type, default: None });
+            }
+            self.expect(")")?;
+        }
+        let saved_vars = self.var_types.clone();
+        for p in &params {
+            self.var_types.insert(p.name.clone(), p.param_type.clone());
+            self.render_locals.push((p.name.clone(), Some(format!("Type:{}", p.param_type))));
+        }
         self.cur_state = Some(name.clone());
         self.expect("{")?;
         let mut render = Vec::new();
@@ -731,61 +1196,80 @@ impl<'s> Parser<'s> {
         let mut on_error = None;
         let mut on_unmount = None;
         let mut key_handlers = Vec::new();
+        let mut a11y = None;
+        let mut subscriptions = Vec::new();
         while !self.at_end() && !self.is("}") {
             if self.is("render") {
                 self.advance();
                 self.expect("{")?;
                 render = self.parse_render_block()?;
                 self.expect("}")?;
+            } else if self.is("a11y") {
+                a11y = Some(self.parse_state_a11y()?);
+            } else if self.is("on_interval") || self.is("subscribe") {
+                subscriptions.push(self.parse_subscription()?);
             } else if self.is("effect") {
-                effects.push(self.parse_effect()?);
+                let eff = self.parse_effect()?;
+                // Note: state payload params are also in scope for effects in this state
+                if let Some(crate::typecheck::CheckItem::EffectBody { params: ep, .. }) = self.check_items.last_mut() {
+                    for sp in &params {
+                        if !ep.iter().any(|p| p.name == sp.name) {
+                            ep.push(sp.clone());
+                        }
+                    }
+                }
+                effects.push(eff);
             } else if self.is("on_enter") {
                 self.advance();
                 let body = self.parse_balanced_braces()?;
                 if let Some(view) = &self.cur_view {
                     self.check_items.push(crate::typecheck::CheckItem::EffectBody {
                         view: view.clone(),
-                        params: Vec::new(),
+                        params: params.clone(),
                         tokens: body.clone(),
                     });
                 }
                 on_enter = Some(self.effect_body(&body));
             } else if self.is("on_exit") {
                 self.advance();
-                let params = self.parse_opt_hook_params("any")?;
+                let mut hparams = self.parse_opt_hook_params("any")?;
                 let body = self.parse_balanced_braces()?;
+                let mut check_params = params.clone();
+                check_params.extend(hparams.clone());
                 if let Some(view) = &self.cur_view {
                     self.check_items.push(crate::typecheck::CheckItem::EffectBody {
                         view: view.clone(),
-                        params: params.clone(),
+                        params: check_params,
                         tokens: body.clone(),
                     });
                 }
                 let saved = self.var_types.clone();
-                for p in &params {
+                for p in &hparams {
                     self.var_types.insert(p.name.clone(), p.param_type.clone());
                 }
                 let mut eb = self.effect_body(&body);
-                eb.params = params;
+                eb.params = std::mem::take(&mut hparams);
                 self.var_types = saved;
                 on_exit = Some(eb);
             } else if self.is("on_error") {
                 self.advance();
-                let params = self.parse_opt_hook_params("String")?;
+                let mut hparams = self.parse_opt_hook_params("String")?;
                 let body = self.parse_balanced_braces()?;
+                let mut check_params = params.clone();
+                check_params.extend(hparams.clone());
                 if let Some(view) = &self.cur_view {
                     self.check_items.push(crate::typecheck::CheckItem::EffectBody {
                         view: view.clone(),
-                        params: params.clone(),
+                        params: check_params,
                         tokens: body.clone(),
                     });
                 }
                 let saved = self.var_types.clone();
-                for p in &params {
+                for p in &hparams {
                     self.var_types.insert(p.name.clone(), p.param_type.clone());
                 }
                 let mut eb = self.effect_body(&body);
-                eb.params = params;
+                eb.params = std::mem::take(&mut hparams);
                 self.var_types = saved;
                 on_error = Some(eb);
             } else if self.is("on_unmount") {
@@ -794,7 +1278,7 @@ impl<'s> Parser<'s> {
                 if let Some(view) = &self.cur_view {
                     self.check_items.push(crate::typecheck::CheckItem::EffectBody {
                         view: view.clone(),
-                        params: Vec::new(),
+                        params: params.clone(),
                         tokens: body.clone(),
                     });
                 }
@@ -812,7 +1296,7 @@ impl<'s> Parser<'s> {
                 if let Some(view) = &self.cur_view {
                     self.check_items.push(crate::typecheck::CheckItem::EffectBody {
                         view: view.clone(),
-                        params: Vec::new(),
+                        params: params.clone(),
                         tokens: body.clone(),
                     });
                 }
@@ -822,8 +1306,71 @@ impl<'s> Parser<'s> {
             }
         }
         self.expect("}")?;
+        for _ in &params {
+            self.render_locals.pop();
+        }
+        self.var_types = saved_vars;
         self.cur_state = None;
-        Ok(StateDecl { kind: "StateDecl", name, render, effects, on_enter, on_exit, on_error, on_unmount, key_handlers })
+        Ok(StateDecl {
+            kind: "StateDecl",
+            name,
+            is_initial,
+            is_terminal,
+            params,
+            render,
+            effects,
+            on_enter,
+            on_exit,
+            on_error,
+            on_unmount,
+            key_handlers,
+            a11y,
+            subscriptions,
+        })
+    }
+
+    fn parse_state_a11y(&mut self) -> PResult<StateA11y> {
+        self.expect("a11y")?;
+        self.expect("{")?;
+        let mut out = StateA11y::default();
+        while !self.at_end() && !self.is("}") {
+            let key_at = self.peek().start;
+            let key = self.expect_ident()?;
+            self.expect(":")?;
+            let mut val_toks = Vec::new();
+            while !self.at_end() && !self.is(";") && !self.is(",") && !self.is("}") {
+                val_toks.push(self.advance());
+            }
+            self.eat(";");
+            self.eat(",");
+            let raw = self.join_css(&val_toks).trim().to_string();
+            let unquoted = raw.trim_matches('"').to_string();
+            match key.as_str() {
+                "role" => out.role = Some(unquoted),
+                "modal" => out.modal = Some(raw == "true"),
+                "label" => out.label = Some(self.join_js(&val_toks)),
+                "announce" => out.announce = Some(self.join_js(&val_toks)),
+                "live" => out.live = Some(unquoted),
+                "busy" => out.busy = Some(raw == "true"),
+                "focus" => out.focus = Some(unquoted),
+                "restore_focus" => out.restore_focus = Some(raw == "true"),
+                "escape" => {
+                    if let (Some(v), Some(st)) = (&self.cur_view, &self.cur_state) {
+                        self.handler_refs.push((v.clone(), st.clone(), unquoted.clone(), key_at));
+                    }
+                    out.escape = Some(unquoted);
+                }
+                _ => {
+                    return Err(err_at(
+                        self.src,
+                        key_at,
+                        format!("Unknown a11y property '{}': use role, modal, label, announce, live, busy, focus, restore_focus, or escape", key),
+                    ));
+                }
+            }
+        }
+        self.expect("}")?;
+        Ok(out)
     }
 
     fn parse_render_block(&mut self) -> PResult<Vec<UiElement>> {
@@ -854,7 +1401,10 @@ impl<'s> Parser<'s> {
     fn parse_element(&mut self) -> PResult<UiElement> {
         let at = self.peek().start;
         let tag = self.expect_ident()?;
-        self.tag_refs.push((tag.clone(), at));
+        let is_builtin = self.is_builtin_element(&tag);
+        if !is_builtin {
+            self.tag_refs.push((tag.clone(), at));
+        }
         let mut el = UiElement {
             kind: "UIElement",
             tag: tag.clone(),
@@ -868,6 +1418,8 @@ impl<'s> Parser<'s> {
             arms: None,
             else_children: None,
             fallback_binding: None,
+            ref_name: None,
+            morph_id: None,
         };
         if tag == "Else" {
             return Err(err_at(self.src, at, "Else must follow an If block: `If(cond) { … } Else { … }`".to_string()));
@@ -879,7 +1431,7 @@ impl<'s> Parser<'s> {
         let mut raw_named_args: Vec<(String, Vec<Token>, usize)> = Vec::new();
         let mut list_src_hint: Option<String> = None;
         if self.eat("(") {
-            if tag == "List" {
+            if tag == "List" || tag == "VirtualList" {
                 let mut depth = 1;
                 let mut toks = Vec::new();
                 while !self.at_end() && depth > 0 {
@@ -894,8 +1446,8 @@ impl<'s> Parser<'s> {
                     toks.push(self.advance());
                 }
                 self.expect(")")?;
-                // `List(items, empty: "No notes")`: split top-level commas;
-                // the first segment is the items expression, the rest are named args.
+                // `List(items, empty: "No notes")` / `VirtualList(items, item_height: 36, height: 400)`:
+                // split top-level commas; first segment is items expression, rest are named args.
                 let mut segs: Vec<Vec<Token>> = vec![Vec::new()];
                 let mut d = 0i32;
                 for t in toks {
@@ -925,9 +1477,13 @@ impl<'s> Parser<'s> {
                 for seg in segs {
                     if seg.len() >= 3 && seg[0].kind == Kind::Ident && self.tok_is(&seg[1], ":") {
                         let name = self.text(&seg[0]).to_string();
-                        el.named_args.insert(name, J::String(self.join_js(&seg[2..])));
+                        let name_at = seg[0].start;
+                        let val_toks = seg[2..].to_vec();
+                        self.check_builtin_named_arg(&tag, &name, name_at)?;
+                        el.named_args.insert(name.clone(), J::String(self.join_js(&val_toks)));
+                        raw_named_args.push((name, val_toks, name_at));
                     } else if !seg.is_empty() {
-                        return Err(err_at(self.src, seg[0].start, "Expected `name: value` after the List items expression".to_string()));
+                        return Err(err_at(self.src, seg[0].start, format!("Expected `name: value` after the {} items expression", tag)));
                     }
                 }
             } else {
@@ -949,7 +1505,16 @@ impl<'s> Parser<'s> {
                         if el.named_args.contains_key(&name) {
                             return Err(err_at(self.src, name_at, format!("`{}:` is given twice in {}(…)", name, tag)));
                         }
-                        el.named_args.insert(name.clone(), J::String(self.join_js(&toks)));
+                        if is_builtin {
+                            self.check_builtin_named_arg(&tag, &name, name_at)?;
+                        }
+                        let js_val = self.join_js(&toks);
+                        if name == "ref" {
+                            el.ref_name = Some(js_val.trim_matches('"').to_string());
+                        } else if name == "morph" {
+                            el.morph_id = Some(js_val.clone());
+                        }
+                        el.named_args.insert(name.clone(), J::String(js_val));
                         raw_named_args.push((name, toks, arg_at));
                     } else {
                         let arg_at = self.peek().start;
@@ -962,32 +1527,36 @@ impl<'s> Parser<'s> {
                 self.expect(")")?;
             }
         }
-        if BUILTIN_ELEMENTS.contains(&tag.as_str()) {
-            self.check_a11y(&tag, at, &raw_pos_args, &raw_named_args)?;
+        // Optional `#ref_name` right after element args (e.g. `Input(...) #search_box`)
+        if self.peek().kind == Kind::Special && self.text(self.peek()).starts_with('#') {
+            let rtok = self.advance();
+            el.ref_name = Some(self.text(&rtok)[1..].to_string());
         }
+        // Allow `.style(...)`, `.morph(...)`, and `-> on_*(...)` BEFORE `{ children }` as well as after!
+        self.parse_element_modifiers(&tag, is_builtin, &mut el)?;
         if let Some(view) = &self.cur_view {
-            if !BUILTIN_ELEMENTS.contains(&tag.as_str()) {
+            if !is_builtin {
                 self.check_items.push(crate::typecheck::CheckItem::ViewCall {
                     view: view.clone(),
                     locals: self.render_locals.clone(),
                     target: tag.clone(),
-                    pos_args: raw_pos_args,
-                    named_args: raw_named_args,
+                    pos_args: raw_pos_args.clone(),
+                    named_args: raw_named_args.clone(),
                     at,
                 });
             } else {
-                for (toks, _) in raw_pos_args {
+                for (toks, _) in &raw_pos_args {
                     self.check_items.push(crate::typecheck::CheckItem::RenderExpr {
                         view: view.clone(),
                         locals: self.render_locals.clone(),
-                        tokens: toks,
+                        tokens: toks.clone(),
                     });
                 }
-                for (_, toks, _) in raw_named_args {
+                for (_, toks, _) in &raw_named_args {
                     self.check_items.push(crate::typecheck::CheckItem::RenderExpr {
                         view: view.clone(),
                         locals: self.render_locals.clone(),
-                        tokens: toks,
+                        tokens: toks.clone(),
                     });
                 }
             }
@@ -1005,7 +1574,7 @@ impl<'s> Parser<'s> {
             self.expect("}")?;
         } else if self.eat("{") {
             let mut pushed_local = false;
-            if (tag == "List" || tag == "Route") && self.peek().kind == Kind::Ident && self.is_at(1, "=>") {
+            if (tag == "List" || tag == "VirtualList" || tag == "Route") && self.peek().kind == Kind::Ident && self.is_at(1, "=>") {
                 let bname = self.expect_ident()?;
                 el.list_binding = Some(bname.clone());
                 self.expect("=>")?;
@@ -1013,7 +1582,14 @@ impl<'s> Parser<'s> {
                 self.render_locals.push((bname, hint));
                 pushed_local = true;
             }
-            el.children = self.parse_render_block()?;
+            if tag == "Svg" {
+                self.in_svg_depth += 1;
+            }
+            let children_res = self.parse_render_block();
+            if tag == "Svg" {
+                self.in_svg_depth -= 1;
+            }
+            el.children = children_res?;
             if pushed_local {
                 self.render_locals.pop();
             }
@@ -1046,34 +1622,76 @@ impl<'s> Parser<'s> {
             }
             self.expect("}")?;
         }
+        // Modifiers after `{ children }` (standard order)
+        self.parse_element_modifiers(&tag, is_builtin, &mut el)?;
+        if is_builtin {
+            self.check_a11y(&tag, at, &raw_pos_args, &raw_named_args, !el.children.is_empty())?;
+        }
+        // WCAG 2.1.2 (no keyboard trap): Escape must be able to close a modal
+        if tag == "Dialog" && !el.events.contains_key("on_close") {
+            return Err(err_at(self.src, at, "Dialog needs `-> on_close(Effect)`: Escape asks to close it, and the effect sets `open:` to false (WCAG 2.1.2)".to_string()));
+        }
+        Ok(el)
+    }
+
+    fn check_builtin_named_arg(&self, tag: &str, name: &str, at: usize) -> PResult<()> {
+        if UNIVERSAL_ATTRS.contains(&name) || name.starts_with("data_") {
+            return Ok(());
+        }
+        let allowed = allowed_named_args(tag);
+        if allowed.contains(&name) {
+            return Ok(());
+        }
+        let all: Vec<&str> = UNIVERSAL_ATTRS.iter().chain(allowed.iter()).copied().collect();
+        let hint = crate::typecheck::did_you_mean(name, all.into_iter());
+        Err(err_at(self.src, at, format!("Unknown attribute '{}' on {}{}", name, tag, hint)))
+    }
+
+    fn parse_element_modifiers(&mut self, tag: &str, is_builtin: bool, el: &mut UiElement) -> PResult<()> {
         loop {
             if self.eat("->") {
                 let ev_at = self.peek().start;
                 let ev = self.expect_ident()?;
-                if BUILTIN_ELEMENTS.contains(&tag.as_str()) && !is_dom_event(&ev) {
-                    // names from other frameworks
+                if is_builtin && !is_dom_event(&ev) {
                     let alias = match ev.as_str() {
                         "on_hover" => Some(" (use on_mouse_enter / on_mouse_leave, or `@hover { … }` in a style)"),
                         "on_tap" | "on_press" => Some(" (did you mean 'on_click'? It also fires for touch and the keyboard)"),
                         "on_focus_in" => Some(" (did you mean 'on_focus'? It bubbles, like focusin)"),
                         "on_focus_out" => Some(" (did you mean 'on_blur'? It bubbles, like focusout)"),
                         "on_dblclick" => Some(" (did you mean 'on_double_click'?)"),
-                        "on_mount" | "on_unmount" => Some(" (use `on_enter { … }` / `on_unmount { … }` in a state, not an element event)"),
+                        "on_mount" | "on_unmount" => Some(" (use `on_enter { … }` / `on_unmount { … }` in a state, or `Host` callbacks)"),
                         _ => None,
                     };
                     let hint = alias.map(str::to_string).unwrap_or_else(|| crate::typecheck::did_you_mean(&ev, DOM_EVENTS.iter().copied()));
                     return Err(err_at(self.src, ev_at, format!("{} has no event '{}'{}", tag, ev, hint)));
                 }
                 self.expect("(")?;
+                // Inline closure handler: `-> on_click(|e| ...)` or `-> on_click(|| ...)`
+                if self.is("|") || self.is("||") {
+                    let toks = self.collect_balanced_until_rparen();
+                    self.expect(")")?;
+                    if let Some(view) = &self.cur_view {
+                        self.check_items.push(crate::typecheck::CheckItem::RenderExpr {
+                            view: view.clone(),
+                            locals: self.render_locals.clone(),
+                            tokens: toks.clone(),
+                        });
+                    }
+                    let mut m = Map::new();
+                    m.insert("inline".to_string(), J::String(self.join_js(&toks)));
+                    el.events.insert(ev, J::Object(m));
+                    continue;
+                }
                 let handler_at = self.peek().start;
                 let mut handler = self.expect_ident()?;
+                let is_ctx = self.is(".");
                 if let (Some(v), Some(st)) = (&self.cur_view, &self.cur_state) {
-                    if !self.is(".") {
+                    if !is_ctx {
                         self.handler_refs.push((v.clone(), st.clone(), handler.clone(), handler_at));
                     }
                 }
-                if !BUILTIN_ELEMENTS.contains(&tag.as_str()) {
-                    self.view_event_refs.push((tag.clone(), ev.clone(), ev_at));
+                if !is_builtin {
+                    self.view_event_refs.push((tag.to_string(), ev.clone(), ev_at));
                 }
                 if self.eat(".") {
                     let effect = self.expect_ident()?;
@@ -1083,30 +1701,79 @@ impl<'s> Parser<'s> {
                     handler.push('.');
                     handler.push_str(&effect);
                 }
-                self.expect(")")?;
-                el.events.insert(ev, J::String(handler));
+                // Optional effect arguments: `-> on_click(Pick(item.id, true))` or `-> on_click(Cart.Add(item.id))`
+                if self.eat("(") {
+                    let mut arg_exprs: Vec<J> = Vec::new();
+                    while !self.at_end() && !self.is(")") {
+                        let toks = self.collect_arg_tokens();
+                        if !toks.is_empty() {
+                            if let Some(view) = &self.cur_view {
+                                self.check_items.push(crate::typecheck::CheckItem::RenderExpr {
+                                    view: view.clone(),
+                                    locals: self.render_locals.clone(),
+                                    tokens: toks.clone(),
+                                });
+                            }
+                            arg_exprs.push(J::String(self.join_js(&toks)));
+                        }
+                        self.eat(",");
+                    }
+                    self.expect(")")?;
+                    self.expect(")")?;
+                    let mut m = Map::new();
+                    m.insert("handler".to_string(), J::String(handler));
+                    m.insert("args".to_string(), J::Array(arg_exprs));
+                    el.events.insert(ev, J::Object(m));
+                } else {
+                    self.expect(")")?;
+                    el.events.insert(ev, J::String(handler));
+                }
             } else if self.is(".") && self.is_at(1, "style") {
-                if matches!(tag.as_str(), "If" | "Match" | "Router" | "Route" | "Slot" | "Portal" | "Catch" | "Island") {
+                if matches!(tag, "If" | "Match" | "Router" | "Route" | "Slot" | "Portal" | "Catch" | "Island") {
                     return self.err(format!("{} has no box of its own to style: style the elements inside it, or wrap it in a Row/Column", tag));
                 }
+                let st_at = self.peek().start;
                 self.advance();
                 self.advance();
                 self.expect("(")?;
-                el.style = Some(self.parse_style_ref()?);
+                el.style = Some(self.parse_style_ref(tag == "Spinner", st_at)?);
                 self.expect(")")?;
+            } else if self.is(".") && self.is_at(1, "morph") {
+                self.advance();
+                self.advance();
+                self.expect("(")?;
+                let toks = self.collect_balanced_until_rparen();
+                self.expect(")")?;
+                el.morph_id = Some(self.join_js(&toks));
+            } else if self.peek().kind == Kind::Special && self.text(self.peek()).starts_with('#') {
+                let rtok = self.advance();
+                el.ref_name = Some(self.text(&rtok)[1..].to_string());
             } else {
                 break;
             }
         }
-        // WCAG 2.1.2 (no keyboard trap): Escape must be able to close a modal
-        if tag == "Dialog" && !el.events.contains_key("on_close") {
-            return Err(err_at(self.src, at, "Dialog needs `-> on_close(Effect)`: Escape asks to close it, and the effect sets `open:` to false (WCAG 2.1.2)".to_string()));
+        Ok(())
+    }
+
+    fn collect_balanced_until_rparen(&mut self) -> Vec<Token> {
+        let mut toks = Vec::new();
+        let mut depth = 0i32;
+        while !self.at_end() {
+            if depth == 0 && self.is(")") {
+                break;
+            }
+            if self.is("(") || self.is("[") || self.is("{") {
+                depth += 1;
+            } else if self.is(")") || self.is("]") || self.is("}") {
+                depth -= 1;
+            }
+            toks.push(self.advance());
         }
-        Ok(el)
+        toks
     }
 
     /// `.style({ ... })`, `.style(Name)`, or `.style(Name, { ... })`
-    fn parse_style_ref(&mut self) -> PResult<Style> {
+    fn parse_style_ref(&mut self, is_spinner: bool, at: usize) -> PResult<Style> {
         let mut block = StyleBlock::default();
         if self.peek().kind == Kind::Ident {
             block.uses.push(self.expect_ident()?);
@@ -1123,11 +1790,12 @@ impl<'s> Parser<'s> {
             block = self.parse_style_block()?;
             self.expect("}")?;
         }
+        self.record_style_a11y(&block, at, is_spinner);
         let view = self.cur_view.clone().unwrap_or_default();
         self.cls_counter += 1;
         let cls = format!("f4-{}-{}", view, self.cls_counter);
         let ctx = Ctx { view: Some(&view), is_host: false, allow_dynamic: true };
-        self.compile_style(&block, &cls, &ctx)
+        self.compile_style(&block, &cls, &ctx, true)
     }
 
     fn parse_balanced_braces(&mut self) -> PResult<Vec<Token>> {
@@ -1163,11 +1831,20 @@ impl<'s> Parser<'s> {
         self.expect(")")?;
         let body = self.parse_balanced_braces()?;
         if let Some(view) = &self.cur_view {
-            self.check_items.push(crate::typecheck::CheckItem::EffectBody {
-                view: view.clone(),
-                params: params.clone(),
-                tokens: body.clone(),
-            });
+            if let Some(reg) = &self.cur_region {
+                self.check_items.push(crate::typecheck::CheckItem::RegionEffectBody {
+                    view: view.clone(),
+                    region: reg.clone(),
+                    params: params.clone(),
+                    tokens: body.clone(),
+                });
+            } else {
+                self.check_items.push(crate::typecheck::CheckItem::EffectBody {
+                    view: view.clone(),
+                    params: params.clone(),
+                    tokens: body.clone(),
+                });
+            }
         }
         let saved = self.var_types.clone();
         for p in &params {
@@ -1214,7 +1891,7 @@ impl<'s> Parser<'s> {
     }
 
     /// WCAG / WAI-ARIA checks on a built-in element (src/a11y.rs).
-    fn check_a11y(&self, tag: &str, at: usize, pos: &[(Vec<Token>, usize)], named: &[(String, Vec<Token>, usize)]) -> PResult<()> {
+    fn check_a11y(&self, tag: &str, at: usize, pos: &[(Vec<Token>, usize)], named: &[(String, Vec<Token>, usize)], has_children: bool) -> PResult<()> {
         let mut aria = None;
         let mut aria_dynamic = false;
         let mut aria_at = std::collections::HashMap::new();
@@ -1290,6 +1967,7 @@ impl<'s> Parser<'s> {
             aria,
             aria_dynamic,
             tab_index,
+            has_children,
         };
         if let Some((key, msg)) = crate::a11y::check(&el).into_iter().next() {
             let pos = if let Some(k) = key.strip_prefix("aria:") {
@@ -1304,12 +1982,25 @@ impl<'s> Parser<'s> {
         Ok(())
     }
 
-    /// `-> on_click(Cart.Add)`: the context exists, the view `use`s it, and it has that effect.
+    /// `-> on_click(Cart.Add)` or `-> on_click(Audio.Toggle)`:
+    /// either a parallel `region` on the current view or a `context` the view `use`s.
     fn check_context_handlers(&self, views: &[ViewDecl], contexts: &[ContextDecl]) -> PResult<()> {
         for (view, ctx, effect, at) in &self.ctx_handler_refs {
+            // Check parallel region on the current view first
+            if let Some(v) = views.iter().find(|v| &v.name == view) {
+                if let Some(reg) = v.regions.iter().find(|r| &r.name == ctx) {
+                    let has_eff = reg.states.iter().any(|s| s.effects.iter().any(|e| &e.name == effect));
+                    if !has_eff {
+                        let names: Vec<&str> = reg.states.iter().flat_map(|s| s.effects.iter().map(|e| e.name.as_str())).collect();
+                        let hint = crate::typecheck::did_you_mean(effect, names.into_iter());
+                        return Err(err_at(self.src, *at, format!("Region {} has no effect '{}'{}", ctx, effect, hint)));
+                    }
+                    continue;
+                }
+            }
             let Some(c) = contexts.iter().find(|c| &c.name == ctx) else {
                 let hint = crate::typecheck::did_you_mean(ctx, contexts.iter().map(|c| c.name.as_str()));
-                return Err(err_at(self.src, *at, format!("There is no context '{}'{}", ctx, hint)));
+                return Err(err_at(self.src, *at, format!("There is no context '{}' (or region){}", ctx, hint)));
             };
             if let Some(v) = views.iter().find(|v| &v.name == view) {
                 if !v.uses.iter().any(|u| u == ctx) {
@@ -1356,10 +2047,45 @@ impl<'s> Parser<'s> {
                 if let Some(n) = toks.get(i + 1) {
                     if self.tok_is(n, "(") {
                         if let Some(t) = toks.get(i + 2) {
-                            transitions.push(Transition { target: self.text(t).to_string(), is_async: true });
+                            transitions.push(Transition { target: self.text(t).to_string(), is_async: true, arg_count: 0 });
                         }
                     } else if n.kind == Kind::Ident {
-                        transitions.push(Transition { target: self.text(n).to_string(), is_async: false });
+                        let mut target = self.text(n).to_string();
+                        let mut next_i = i + 2;
+                        if toks.get(next_i).is_some_and(|t| self.tok_is(t, "."))
+                            && toks.get(next_i + 1).is_some_and(|t| t.kind == Kind::Ident)
+                        {
+                            target.push('.');
+                            target.push_str(self.text(&toks[next_i + 1]));
+                            next_i += 2;
+                        }
+                        let mut arg_count = 0usize;
+                        if toks.get(next_i).is_some_and(|t| self.tok_is(t, "(")) {
+                            let mut d = 1i32;
+                            let mut k = next_i + 1;
+                            let mut any = false;
+                            let mut commas = 0usize;
+                            while k < toks.len() && d > 0 {
+                                if self.tok_is(&toks[k], "(") || self.tok_is(&toks[k], "[") || self.tok_is(&toks[k], "{") {
+                                    d += 1;
+                                    any = true;
+                                } else if self.tok_is(&toks[k], ")") || self.tok_is(&toks[k], "]") || self.tok_is(&toks[k], "}") {
+                                    d -= 1;
+                                    if d == 0 {
+                                        break;
+                                    }
+                                } else if d == 1 && self.tok_is(&toks[k], ",") {
+                                    commas += 1;
+                                } else {
+                                    any = true;
+                                }
+                                k += 1;
+                            }
+                            if any {
+                                arg_count = commas + 1;
+                            }
+                        }
+                        transitions.push(Transition { target, is_async: false, arg_count });
                     }
                 }
             } else if self.tok_is(&toks[i], "emit") {
@@ -1402,10 +2128,14 @@ impl<'s> Parser<'s> {
                         self.eat(";");
                         let kind = match name.as_str() {
                             "@media" => NestedKind::Media(args),
-                            "@state" => NestedKind::State(args),
+                            "@state" => {
+                                self.view_uses_state_style = true;
+                                NestedKind::State(args.trim_matches(|c| c == '(' || c == ')').trim().to_string())
+                            }
                             "@dark" => NestedKind::Media("(prefers-color-scheme: dark)".to_string()),
                             "@light" => NestedKind::Media("(prefers-color-scheme: light)".to_string()),
                             "@reduced-motion" => NestedKind::Media("(prefers-reduced-motion: reduce)".to_string()),
+                            "@high-contrast" => NestedKind::Media("(prefers-contrast: more)".to_string()),
                             _ => NestedKind::Pseudo(format!("{}{}", &name[1..], args)),
                         };
                         block.nested.push((kind, sub));
@@ -1578,13 +2308,15 @@ impl<'s> Parser<'s> {
     }
 
     fn parse_named_style(&mut self) -> PResult<()> {
+        let st_at = self.peek().start;
         self.expect("style")?;
         let name = self.expect_ident()?;
         self.expect("{")?;
         let block = self.parse_style_block()?;
         self.expect("}")?;
+        self.record_style_a11y(&block, st_at, false);
         let ctx = Ctx { view: None, is_host: false, allow_dynamic: false };
-        self.compile_style(&block, &format!("f4-{}", name), &ctx)?;
+        self.compile_style(&block, &format!("f4-{}", name), &ctx, false)?;
         self.style_uses.insert(name, block.uses.clone());
         Ok(())
     }
@@ -1739,7 +2471,7 @@ mod tests {
         assert_eq!(text.dynamic[0].expr, "(big) ? \"24px\" : \"14px\"");
         assert!(css.contains(".f4-V-1.f4-V-1:focus-within{color:red}"));
         let btn = p.views[0].states[0].render[1].style.as_ref().unwrap();
-        assert_eq!(btn.cls.as_deref(), Some("f4-V-2 f4-Card"));
+        assert_eq!(btn.cls.as_deref(), Some("f4-Card"));
     }
 
     #[test]

@@ -1,0 +1,319 @@
+==================
+Keyframes, State-Edge Animate, Scoped Pseudos, and A11y
+==================
+
+keyframes Shake {
+    0%, 100% { transform: translateX(0); }
+    50% { transform: translateX(-6px); }
+}
+
+view Modal {
+    store email: String = "";
+
+    style {
+        @state(Open) { opacity: 1; }
+        @dark {
+            @hover { background: #1e293b; }
+        }
+    }
+
+    animate Closed -> Open {
+        duration: 220ms;
+        easing: spring(stiffness: 320, damping: 28);
+        enter: fade(0 -> 1), slide_y(8px -> 0px);
+        exit: fade(1 -> 0);
+        reduced: fade(0 -> 1) 120ms;
+    }
+
+    animate * -> Closed {
+        duration: 150ms;
+        crossfade;
+    }
+
+    initial state Closed {
+        render {
+            Button("Open") -> on_click(OpenModal)
+                .morph(cta)
+                .style({
+                    background: #005fcc;
+                    color: #ffffff;
+                    @hover @focus-visible { background: #004999; }
+                    ::after { content: ""; }
+                })
+        }
+        effect OpenModal() { transition Open; }
+    }
+
+    state Open {
+        a11y {
+            role: dialog;
+            modal: true;
+            label: "Confirm action";
+            announce: "Modal opened";
+            focus: email_input;
+            restore_focus: true;
+            escape: CloseModal;
+        }
+        render {
+            Heading(1, "Subscribe")
+            Input(value: email, label: "Email") #email_input
+                -> on_input(SetEmail)
+            Button("Close") -> on_click(CloseModal)
+                .morph(cta)
+                .a11y({ label: "Close modal", pressed: false })
+        }
+        effect SetEmail(v: String) { email = v; }
+        effect CloseModal() { transition Closed; }
+    }
+}
+
+---
+
+(source_file
+  (keyframes_declaration
+    name: (type_identifier)
+    body: (keyframes_block
+      (keyframe_stop
+        selector: (keyframe_selector_list
+          (keyframe_stop_selector)
+          (keyframe_stop_selector))
+        body: (style_block
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_function
+                  name: (identifier)
+                  (integer_literal)))))))
+      (keyframe_stop
+        selector: (keyframe_selector_list
+          (keyframe_stop_selector))
+        body: (style_block
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_function
+                  name: (identifier)
+                  (css_dimension)))))))))
+  (view_declaration
+    name: (type_identifier)
+    body: (view_body
+      (store_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (string_literal))
+      (style_declaration
+        body: (style_block
+          (pseudo_style_block
+            selector: (state_pseudo_selector
+              state: (state_identifier))
+            body: (style_block
+              (style_rule
+                property: (style_property)
+                value: (style_value
+                  (style_static_value
+                    (integer_literal))))))
+          (pseudo_style_block
+            selector: (pseudo_selector)
+            body: (style_block
+              (pseudo_style_block
+                selector: (pseudo_selector)
+                body: (style_block
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_static_value
+                        (color_literal))))))))))
+      (animate_declaration
+        from: (state_matcher
+          (state_identifier))
+        to: (state_matcher
+          (state_identifier))
+        body: (animate_block
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (css_dimension)))
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (motion_call
+                name: (identifier)
+                (motion_named_arg
+                  name: (property_identifier)
+                  (integer_literal))
+                (motion_named_arg
+                  name: (property_identifier)
+                  (integer_literal)))))
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (motion_call
+                name: (identifier)
+                (integer_literal)
+                (integer_literal))
+              (motion_call
+                name: (identifier)
+                (css_dimension)
+                (css_dimension))))
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (motion_call
+                name: (identifier)
+                (integer_literal)
+                (integer_literal))))
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (motion_call
+                name: (identifier)
+                (integer_literal)
+                (integer_literal))
+              (css_dimension)))))
+      (animate_declaration
+        from: (state_matcher)
+        to: (state_matcher
+          (state_identifier))
+        body: (animate_block
+          (animate_directive
+            property: (property_identifier)
+            value: (animate_value
+              (css_dimension)))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content))))
+              modifier: (event_modifier
+                event: (event_identifier)
+                handler: (effect_identifier))
+              modifier: (morph_modifier
+                id: (label_identifier))
+              modifier: (style_modifier
+                body: (style_block
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_static_value
+                        (color_literal))))
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_static_value
+                        (color_literal))))
+                  (pseudo_style_block
+                    selector: (pseudo_selector)
+                    selector: (pseudo_selector)
+                    body: (style_block
+                      (style_rule
+                        property: (style_property)
+                        value: (style_value
+                          (style_static_value
+                            (color_literal))))))
+                  (pseudo_style_block
+                    selector: (pseudo_element_selector)
+                    body: (style_block
+                      (style_rule
+                        property: (style_property)
+                        value: (style_value
+                          (style_static_value
+                            (string_literal))))))))))
+          (effect_declaration
+            name: (identifier)
+            parameters: (parameter_list)
+            body: (block
+              (transition_statement
+                target: (state_identifier))))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (a11y_block
+            (a11y_property
+              name: (property_identifier)
+              value: (identifier))
+            (a11y_property
+              name: (property_identifier)
+              value: (boolean_literal))
+            (a11y_property
+              name: (property_identifier)
+              value: (string_literal
+                (string_content)))
+            (a11y_property
+              name: (property_identifier)
+              value: (string_literal
+                (string_content)))
+            (a11y_property
+              name: (property_identifier)
+              value: (identifier))
+            (a11y_property
+              name: (property_identifier)
+              value: (boolean_literal))
+            (a11y_property
+              name: (property_identifier)
+              value: (identifier)))
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (integer_literal))
+                (positional_argument
+                  (string_literal
+                    (string_content)))))
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (named_argument
+                  name: (property_identifier)
+                  value: (identifier))
+                (named_argument
+                  name: (property_identifier)
+                  value: (string_literal
+                    (string_content))))
+              ref: (ref_identifier
+                name: (label_identifier))
+              modifier: (event_modifier
+                event: (event_identifier)
+                handler: (effect_identifier)))
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content))))
+              modifier: (event_modifier
+                event: (event_identifier)
+                handler: (effect_identifier))
+              modifier: (morph_modifier
+                id: (label_identifier))
+              modifier: (a11y_modifier
+                (a11y_entry
+                  name: (property_identifier)
+                  value: (string_literal
+                    (string_content)))
+                (a11y_entry
+                  name: (property_identifier)
+                  value: (boolean_literal)))))
+          (effect_declaration
+            name: (identifier)
+            parameters: (parameter_list
+              (parameter
+                name: (identifier)
+                type: (type_identifier)))
+            body: (block
+              (assignment_statement
+                left: (identifier)
+                right: (identifier))))
+          (effect_declaration
+            name: (identifier)
+            parameters: (parameter_list)
+            body: (block
+              (transition_statement
+                target: (state_identifier)))))))))

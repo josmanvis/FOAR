@@ -1,0 +1,159 @@
+==================
+Modal Style Blocks, Pseudos, and Conditionals
+==================
+
+view Styled {
+    style {
+        layout: horizontal;
+        align: center;
+        gap: 12px;
+        padding: 0 20px;
+        font-family: system-ui;
+        border-bottom: 1px solid #eee;
+        transition: background 0.2s ease;
+
+        @hover {
+            background: #f9f9f9;
+        }
+        @focus {
+            border-color: rgba(0, 123, 255, 0.5);
+        }
+    }
+
+    state Active {
+        render {
+            Text(item.text)
+                .style({
+                    text-decoration: item.completed ? line-through : none;
+                    flex: 1;
+                    color: item.completed ? #aaa : #000;
+                    background: count > 0 ? #007bff : #ccc
+                })
+                -> on_double_click(StartEdit)
+        }
+    }
+}
+
+---
+
+(source_file
+  (view_declaration
+    name: (type_identifier)
+    body: (view_body
+      (style_declaration
+        body: (style_block
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_keyword))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_keyword))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_dimension))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (integer_literal)
+                (css_dimension))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_hyphenated_ident))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_dimension)
+                (css_keyword)
+                (color_literal))))
+          (style_rule
+            property: (style_property)
+            value: (style_value
+              (style_static_value
+                (css_keyword)
+                (css_dimension)
+                (css_keyword))))
+          (pseudo_style_block
+            selector: (pseudo_selector)
+            body: (style_block
+              (style_rule
+                property: (style_property)
+                value: (style_value
+                  (style_static_value
+                    (color_literal))))))
+          (pseudo_style_block
+            selector: (pseudo_selector)
+            body: (style_block
+              (style_rule
+                property: (style_property)
+                value: (style_value
+                  (style_static_value
+                    (css_function
+                      name: (identifier)
+                      (integer_literal)
+                      (integer_literal)
+                      (integer_literal)
+                      (float_literal)))))))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (field_expression
+                    object: (identifier)
+                    field: (property_identifier))))
+              modifier: (style_modifier
+                body: (style_block
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_conditional
+                        condition: (field_expression
+                          object: (identifier)
+                          field: (property_identifier))
+                        consequence: (style_static_value
+                          (css_hyphenated_ident))
+                        alternative: (style_static_value
+                          (css_keyword)))))
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_static_value
+                        (integer_literal))))
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_conditional
+                        condition: (field_expression
+                          object: (identifier)
+                          field: (property_identifier))
+                        consequence: (style_static_value
+                          (color_literal))
+                        alternative: (style_static_value
+                          (color_literal)))))
+                  (style_rule
+                    property: (style_property)
+                    value: (style_value
+                      (style_conditional
+                        condition: (binary_expression
+                          left: (identifier)
+                          right: (integer_literal))
+                        consequence: (style_static_value
+                          (color_literal))
+                        alternative: (style_static_value
+                          (color_literal)))))))
+              modifier: (event_modifier
+                event: (event_identifier)
+                handler: (effect_identifier)))))))))

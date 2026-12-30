@@ -1,4 +1,4 @@
-//! AST as consumed by web/foar-runtime.js (serialized to JSON, camelCase).
+//! AST as consumed by web/foar-runtime.js and codegen backends (serialized to JSON, camelCase).
 use serde::Serialize;
 use serde_json::Map;
 use serde_json::Value;
@@ -9,9 +9,9 @@ pub struct Program {
     pub kind: &'static str,
     #[serde(rename = "dataDecls")]
     pub data_decls: Vec<DataDecl>,
-    /// `enum Name { A, B = "b" }` or tagged union `enum Load<T> { Idle, Ready(T) }`.
+    /// `enum Name { A, B = "b", C = 3 }` or tagged union `enum Load<T> { Idle, Ready(T) }`.
     pub enums: Vec<EnumDecl>,
-    /// `extern fn name(a: Type) -> RetType;`: typed host JS bindings checked by the compiler.
+    /// `extern [async] fn name(a: Type) -> RetType;`: typed host JS bindings checked by the compiler.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub externs: Vec<ExternDecl>,
     /// Top-level pure FOAR functions: `fn name(a: Type) -> RetType { ... }`.
@@ -24,6 +24,16 @@ pub struct Program {
     /// All generated CSS for the program (themes, named styles, keyframes,
     /// raw css blocks, and every view/element style block).
     pub css: String,
+    /// Built-in unit/FSM tests: `test "name" { ... }`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<TestDecl>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct TestDecl {
+    pub name: String,
+    #[serde(rename = "jsBody")]
+    pub js_body: String,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -37,11 +47,51 @@ pub struct FnDecl {
 }
 
 #[derive(Serialize, Debug, Clone)]
+pub struct SubscriptionDecl {
+    /// `"interval"` (`on_interval(ms)`) or `"stream"` (`subscribe src { msg => ... }`).
+    pub kind: String,
+    #[serde(rename = "sourceExpr")]
+    pub source_expr: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub binding: Option<String>,
+    pub body: EffectBody,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct RegionDecl {
+    pub name: String,
+    #[serde(rename = "initialState")]
+    pub initial_state: String,
+    pub states: Vec<RegionStateDecl>,
+}
+
+#[derive(Serialize, Debug, Clone)]
+pub struct RegionStateDecl {
+    pub name: String,
+    #[serde(rename = "isInitial", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_initial: bool,
+    #[serde(rename = "isTerminal", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_terminal: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Param>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub effects: Vec<EffectDecl>,
+    #[serde(rename = "onEnter", skip_serializing_if = "Option::is_none")]
+    pub on_enter: Option<EffectBody>,
+    #[serde(rename = "onExit", skip_serializing_if = "Option::is_none")]
+    pub on_exit: Option<EffectBody>,
+}
+
+#[derive(Serialize, Debug, Clone)]
 pub struct ContextDecl {
     pub name: String,
     pub stores: Vec<Store>,
     pub derived: Vec<Derived>,
     pub effects: Vec<EffectDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriptions: Vec<SubscriptionDecl>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<RegionDecl>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -56,6 +106,8 @@ pub struct ExternDecl {
     pub params: Vec<Param>,
     #[serde(rename = "returnType")]
     pub return_type: String,
+    #[serde(rename = "isAsync", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_async: bool,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -160,6 +212,30 @@ pub struct StateAnim {
     pub duration: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub easing: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reduced: Option<String>,
+}
+
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct StateA11y {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modal: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announce: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub live: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub busy: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub focus: Option<String>,
+    #[serde(rename = "restoreFocus", skip_serializing_if = "Option::is_none")]
+    pub restore_focus: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub escape: Option<String>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -180,6 +256,14 @@ pub struct ViewDecl {
     #[serde(rename = "onUnmount", skip_serializing_if = "Option::is_none")]
     pub on_unmount: Option<EffectBody>,
     pub states: Vec<StateDecl>,
+    #[serde(rename = "isLazy", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_lazy: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wrapperless: bool,
+    #[serde(rename = "initialState", skip_serializing_if = "Option::is_none")]
+    pub initial_state: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub regions: Vec<RegionDecl>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -187,6 +271,12 @@ pub struct StateDecl {
     #[serde(rename = "type")]
     pub kind: &'static str,
     pub name: String,
+    #[serde(rename = "isInitial", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_initial: bool,
+    #[serde(rename = "isTerminal", default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_terminal: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub params: Vec<Param>,
     pub render: Vec<UiElement>,
     pub effects: Vec<EffectDecl>,
     #[serde(rename = "onEnter", skip_serializing_if = "Option::is_none")]
@@ -199,6 +289,10 @@ pub struct StateDecl {
     pub on_unmount: Option<EffectBody>,
     #[serde(rename = "keyHandlers", default, skip_serializing_if = "Vec::is_empty")]
     pub key_handlers: Vec<KeyHandler>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub a11y: Option<StateA11y>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub subscriptions: Vec<SubscriptionDecl>,
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -206,6 +300,12 @@ pub struct Transition {
     pub target: String,
     #[serde(rename = "async")]
     pub is_async: bool,
+    #[serde(rename = "argCount", default, skip_serializing_if = "is_zero")]
+    pub arg_count: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize, Debug, Clone)]
@@ -253,4 +353,10 @@ pub struct UiElement {
     pub else_children: Option<Vec<UiElement>>,
     #[serde(rename = "fallbackBinding", skip_serializing_if = "Option::is_none")]
     pub fallback_binding: Option<String>,
+    /// `#ref_name` or `ref: "name"` handle for focus() / app.getRef(name).
+    #[serde(rename = "refName", skip_serializing_if = "Option::is_none")]
+    pub ref_name: Option<String>,
+    /// `.morph("card")` or `morph: expr` shared-element FLIP animation ID expression.
+    #[serde(rename = "morphId", skip_serializing_if = "Option::is_none")]
+    pub morph_id: Option<String>,
 }

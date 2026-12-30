@@ -121,6 +121,8 @@ test('Vite plugin (integrations/vite-plugin-foar.js): transforms .foar with HMR 
   assert.ok(res.code.includes('export function renderToStream('));
   assert.ok(res.code.includes('export function renderToStringAsync('));
   assert.ok(res.code.includes('import.meta.hot.accept'));
+  assert.ok(res.code.includes('contexts'), 'Vite HMR preserves context stores too');
+  assert.ok(res.map && res.map.version === 3 && Array.isArray(res.map.sources), 'Vite plugin emits Source Map v3');
   assert.ok(watched.some((f) => f.endsWith('models.foar')), `expected watched models.foar, got ${watched}`);
   assert.ok(watched.some((f) => f.endsWith('TodoItem.foar')), `expected watched TodoItem.foar, got ${watched}`);
 });
@@ -253,5 +255,146 @@ test('the compiler and the runtime know the same DOM events', async () => {
   for (const react of ['onMouseEnter', 'onMouseLeave', 'onPointerMove', 'onTouchStart', 'onWheel', 'onScroll', 'onKeyDown', 'onFocus', 'onBlur', 'onCopy', 'onPaste', 'onCompositionEnd', 'onBeforeInput', 'onInvalid', 'onAnimationEnd', 'onTransitionEnd', 'onTimeUpdate', 'onToggle', 'onLoad', 'onError', 'onGotPointerCapture']) {
     const foar = react.replace(/[A-Z]/g, (c) => `_${c.toLowerCase()}`);
     assert.ok(DOM_EVENTS[foar], `${react} → ${foar}`);
+  }
+});
+
+test('v1.0 CLI commands: graph, typegen, test, check --strict, webcomponent, react, canvas, sourcemap', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'foar-v1-cli-'));
+  try {
+    const src = `
+data User { id: String, name: String }
+extern async fn load_user(id: String) -> User;
+view Demo(title: String = "Hi") {
+  store count: i32 = 0;
+  initial state Idle {
+    render {
+      Text("{title}: {count}")
+      Button("Inc") -> on_click(Inc)
+      Button("Finish") -> on_click(Finish)
+    }
+    effect Inc() { count += 1; }
+    effect Finish() { transition Done; }
+  }
+  terminal state Done {
+    render { Text("Done {count}") }
+  }
+}
+test "increments and transitions" {
+  let app = mount();
+  assert_state(app, "Idle");
+  app.click("Inc");
+  assert_text(app, "Hi: 1");
+  app.click("Finish");
+  assert_state(app, "Done");
+}
+`;
+    const file = path.join(tmp, 'demo.foar');
+    fs.writeFileSync(file, src);
+
+    // foar check --strict passes on clean program
+    const chk = cp.execFileSync(BIN, ['check', '--strict', file], { encoding: 'utf8' });
+    assert.ok(chk.includes('✓'), chk);
+
+    // foar graph --format mermaid & json
+    const mmd = cp.execFileSync(BIN, ['graph', file], { encoding: 'utf8' });
+    assert.ok(mmd.includes('stateDiagram-v2') && mmd.includes('Idle --> Done: Finish'), mmd);
+    const gJson = JSON.parse(cp.execFileSync(BIN, ['graph', file, '--format', 'json'], { encoding: 'utf8' }));
+    assert.equal(gJson.graphs[0].viewName, 'Demo');
+
+    // foar typegen
+    const dts = cp.execFileSync(BIN, ['typegen', file], { encoding: 'utf8' });
+    assert.ok(dts.includes('export interface User') && dts.includes('load_user(id: string): Promise<User>'), dts);
+
+    // foar test executes inline test blocks via Node + MiniDOM
+    const testOut = cp.execFileSync(BIN, ['test', file], { encoding: 'utf8' });
+    assert.ok(testOut.includes('increments and transitions') && testOut.includes('1 passed, 0 failed'), testOut);
+
+    // Multi-target builds + sourcemap
+    const jsOut = path.join(tmp, 'demo.js');
+    cp.execFileSync(BIN, ['build', file, '--format', 'js', '--sourcemap', '-o', jsOut], { encoding: 'utf8' });
+    assert.ok(fs.existsSync(`${jsOut}.map`), 'wrote .js.map sidecar');
+    assert.ok(fs.readFileSync(jsOut, 'utf8').includes('//# sourceMappingURL=demo.js.map'));
+
+    const wc = cp.execFileSync(BIN, ['build', file, '--format', 'webcomponent', '--tag', 'x-demo'], { encoding: 'utf8' });
+    assert.ok(wc.includes('customElements.define("x-demo"'));
+
+    const react = cp.execFileSync(BIN, ['build', file, '--format', 'react'], { encoding: 'utf8' });
+    assert.ok(react.includes('import React') && react.includes('export default function Demo'));
+
+    const canvas = cp.execFileSync(BIN, ['build', file, '--target', 'canvas'], { encoding: 'utf8' });
+    assert.ok(canvas.includes('export function mountCanvas('));
+
+    // foar check --strict fails on unreachable state (W201)
+    const warnFile = path.join(tmp, 'warn.foar');
+    fs.writeFileSync(warnFile, 'view W { initial state A { render { Text("a") } } state Unreachable { render { Text("b") } } }\n');
+    assert.throws(() => cp.execFileSync(BIN, ['check', '--strict', warnFile], { stdio: 'pipe' }));
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('v1.0 LSP server: documentSymbol, references, rename, formatting, codeAction, signatureHelp, warnings', async () => {
+  const { proc, send, recv } = spawnLsp();
+  try {
+    send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { processId: process.pid, rootUri: null, capabilities: {} } });
+    const init = await recv();
+    assert.equal(init.result.capabilities.documentSymbolProvider, true);
+    assert.equal(init.result.capabilities.referencesProvider, true);
+    assert.equal(init.result.capabilities.renameProvider, true);
+    assert.equal(init.result.capabilities.documentFormattingProvider, true);
+    assert.equal(init.result.capabilities.codeActionProvider, true);
+
+    const uri = 'file:///tmp/foar-lsp-v1.foar';
+    const src = [
+      'view Badge(label: String) {',
+      'state Ready { render { Text(label) } }',
+      '}',
+      'view App {',
+      '  initial state Main { render { Badge(label: "hi") } }',
+      '  state Dead { render { Text("never") } }',
+      '}',
+    ].join('\n');
+
+    send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri, languageId: 'foar', version: 1, text: src } } });
+    const diag = await recv();
+    assert.ok(diag.params.diagnostics.some((d) => d.severity === 2 && d.code === 'W201'), JSON.stringify(diag.params.diagnostics));
+
+    send({ jsonrpc: '2.0', id: 2, method: 'textDocument/documentSymbol', params: { textDocument: { uri } } });
+    const syms = await recv();
+    assert.ok(syms.result.some((s) => s.name === 'Badge') && syms.result.some((s) => s.name === 'App'));
+
+    send({ jsonrpc: '2.0', id: 3, method: 'textDocument/references', params: { textDocument: { uri }, position: { line: 0, character: 6 } } });
+    const refs = await recv();
+    assert.equal(refs.result.length, 2, 'Badge referenced at decl and call site');
+
+    send({ jsonrpc: '2.0', id: 4, method: 'textDocument/rename', params: { textDocument: { uri }, position: { line: 0, character: 6 }, newName: 'Tag' } });
+    const ren = await recv();
+    assert.equal(ren.result.changes[uri].length, 2);
+
+    send({ jsonrpc: '2.0', id: 5, method: 'textDocument/formatting', params: { textDocument: { uri }, options: { tabSize: 4, insertSpaces: true } } });
+    const fmt = await recv();
+    assert.ok(fmt.result.length === 1 && fmt.result[0].newText.includes('    state Ready'));
+
+    send({ jsonrpc: '2.0', id: 6, method: 'textDocument/signatureHelp', params: { textDocument: { uri }, position: { line: 4, character: 40 } } });
+    const sig = await recv();
+    assert.ok(sig.result?.signatures?.[0]?.label.includes('view Badge(label: String)'), JSON.stringify(sig));
+
+    send({
+      jsonrpc: '2.0',
+      id: 7,
+      method: 'textDocument/codeAction',
+      params: {
+        textDocument: { uri },
+        context: { diagnostics: [{ message: 'Image needs `alt:`', range: { start: { line: 1, character: 0 }, end: { line: 1, character: 5 } } }] },
+      },
+    });
+    const acts = await recv();
+    assert.ok(acts.result.some((a) => a.title.includes('alt:')), JSON.stringify(acts));
+
+    send({ jsonrpc: '2.0', id: 8, method: 'shutdown', params: null });
+    await recv();
+    send({ jsonrpc: '2.0', method: 'exit', params: null });
+  } finally {
+    proc.kill();
   }
 });

@@ -24,10 +24,13 @@ pub enum Ty {
     Vec(Box<Ty>),
     Option(Box<Ty>),
     Promise(Box<Ty>),
+    Result(Box<Ty>, Box<Ty>),
     Record(Box<Ty>),
+    Fn(Vec<Ty>, Box<Ty>),
     RouteInfo,
     CatchError,
     Context(String),
+    Region(String),
 }
 
 impl std::fmt::Display for Ty {
@@ -51,10 +54,16 @@ impl std::fmt::Display for Ty {
             Ty::Vec(t) => write!(f, "Vec<{}>", t),
             Ty::Option(t) => write!(f, "Option<{}>", t),
             Ty::Promise(t) => write!(f, "Promise<{}>", t),
+            Ty::Result(ok, err) => write!(f, "Result<{}, {}>", ok, err),
             Ty::Record(t) => write!(f, "Record<{}>", t),
+            Ty::Fn(ps, ret) => {
+                let s: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
+                write!(f, "Fn({}) -> {}", s.join(", "), ret)
+            }
             Ty::RouteInfo => write!(f, "Route"),
             Ty::CatchError => write!(f, "CatchError"),
             Ty::Context(n) => write!(f, "context {}", n),
+            Ty::Region(n) => write!(f, "region {}", n),
         }
     }
 }
@@ -78,6 +87,12 @@ pub enum CheckItem {
     },
     EffectBody {
         view: String,
+        params: Vec<Param>,
+        tokens: Vec<Token>,
+    },
+    RegionEffectBody {
+        view: String,
+        region: String,
         params: Vec<Param>,
         tokens: Vec<Token>,
     },
@@ -122,13 +137,18 @@ struct Env<'a> {
     contexts: HashMap<String, (HashMap<String, Ty>, HashMap<String, Vec<(String, Ty)>>)>,
     views: HashMap<String, Vec<(String, Ty)>>,
     view_states: HashMap<String, HashSet<String>>,
+    /// view -> state -> typed state payload params
+    view_state_params: HashMap<String, HashMap<String, Vec<(String, Ty)>>>,
+    /// view/ctx -> region -> valid state names
+    view_regions: HashMap<String, HashMap<String, HashSet<String>>>,
     /// Per-view (and per-context `@ctx:Name`) scope.
     view_vars: HashMap<String, HashMap<String, Ty>>,
 }
 
 const BUILTIN_ATTR_PROPS: &[&str] = &[
-    "key", "label", "role", "aria", "data", "title", "tab_index", "drag", "drag_text",
+    "key", "label", "role", "aria", "data", "attrs", "title", "tab_index", "drag", "drag_text",
     "class", "id", "slot", "disabled", "min", "max", "step", "client", "enter", "exit", "level",
+    "ref", "morph", "interactive",
 ];
 
 fn err_at(src: &str, at: usize, message: String) -> CompileError {
@@ -166,6 +186,24 @@ pub fn parse_ty(s: &str, data: &HashSet<String>, enums: &HashSet<String>) -> Ty 
 
 fn parse_ty_with_params(s: &str, data: &HashSet<String>, enums: &HashSet<String>, type_params: &[String]) -> Ty {
     let s = s.trim();
+    // Function type: `Fn(A, B) -> R`
+    if let Some(rest) = s.strip_prefix("Fn(") {
+        if let Some(arrow) = rest.rfind(")->").or_else(|| rest.rfind(") ->")) {
+            let params_str = &rest[..arrow];
+            let ret_start = rest[arrow..].find("->").map(|p| arrow + p + 2).unwrap_or(rest.len());
+            let ret_str = rest[ret_start..].trim();
+            let ps: Vec<Ty> = if params_str.trim().is_empty() {
+                Vec::new()
+            } else {
+                split_type_args(params_str)
+                    .into_iter()
+                    .map(|a| parse_ty_with_params(a, data, enums, type_params))
+                    .collect()
+            };
+            let ret = parse_ty_with_params(ret_str, data, enums, type_params);
+            return Ty::Fn(ps, Box::new(ret));
+        }
+    }
     if let Some(lt) = s.find('<') {
         if let Some(inner) = s[lt + 1..].strip_suffix('>') {
             let base = s[..lt].trim();
@@ -177,6 +215,12 @@ fn parse_ty_with_params(s: &str, data: &HashSet<String>, enums: &HashSet<String>
                 "Vec" => return Ty::Vec(Box::new(args.into_iter().next().unwrap_or(Ty::Any))),
                 "Option" => return Ty::Option(Box::new(args.into_iter().next().unwrap_or(Ty::Any))),
                 "Promise" => return Ty::Promise(Box::new(args.into_iter().next().unwrap_or(Ty::Any))),
+                "Result" => {
+                    let mut it = args.into_iter();
+                    let ok = it.next().unwrap_or(Ty::Any);
+                    let err = it.next().unwrap_or(Ty::String);
+                    return Ty::Result(Box::new(ok), Box::new(err));
+                }
                 "Record" | "Map" => return Ty::Record(Box::new(args.into_iter().last().unwrap_or(Ty::Any))),
                 name if enums.contains(name) => return Ty::Enum(name.to_string(), args),
                 name if data.contains(name) => return Ty::Data(name.to_string(), args),
@@ -188,7 +232,7 @@ fn parse_ty_with_params(s: &str, data: &HashSet<String>, enums: &HashSet<String>
         return Ty::TypeParam(s.to_string());
     }
     match s {
-        "" | "any" | "Any" | "Object" | "object" => Ty::Any,
+        "" | "any" | "Any" | "Object" | "object" | "Event" => Ty::Any,
         "void" | "Void" | "()" => Ty::Void,
         "null" => Ty::Null,
         "bool" | "boolean" => Ty::Bool,
@@ -200,6 +244,73 @@ fn parse_ty_with_params(s: &str, data: &HashSet<String>, enums: &HashSet<String>
         name if data.contains(name) => Ty::Data(name.to_string(), Vec::new()),
         _ => Ty::Any,
     }
+}
+
+const KNOWN_BUILTIN_TYPES: &[&str] = &[
+    "any", "Any", "Object", "object", "Event", "void", "Void", "()", "null",
+    "bool", "boolean", "i8", "i16", "i32", "i64", "isize", "u8", "u16", "u32", "u64", "usize",
+    "f32", "f64", "number", "Number", "String", "string", "str",
+    "Vec", "Option", "Promise", "Result", "Record", "Map", "Fn", "Route", "RouteInfo", "CatchError",
+];
+
+fn validate_type_str(
+    src: &str,
+    ty_str: &str,
+    data: &HashSet<String>,
+    enums: &HashSet<String>,
+    type_params: &[String],
+) -> Result<(), CompileError> {
+    let s = ty_str.trim();
+    if s.is_empty() || s == "()" {
+        return Ok(());
+    }
+    if let Some(rest) = s.strip_prefix("Fn(") {
+        if let Some(arrow) = rest.rfind(")->").or_else(|| rest.rfind(") ->")) {
+            let params_str = &rest[..arrow];
+            let ret_start = rest[arrow..].find("->").map(|p| arrow + p + 2).unwrap_or(rest.len());
+            for a in split_type_args(params_str) {
+                if !a.trim().is_empty() {
+                    validate_type_str(src, a, data, enums, type_params)?;
+                }
+            }
+            return validate_type_str(src, &rest[ret_start..], data, enums, type_params);
+        }
+    }
+    if let Some(lt) = s.find('<') {
+        if let Some(inner) = s[lt + 1..].strip_suffix('>') {
+            let base = s[..lt].trim();
+            if !KNOWN_BUILTIN_TYPES.contains(&base) && !data.contains(base) && !enums.contains(base) {
+                let candidates = KNOWN_BUILTIN_TYPES
+                    .iter()
+                    .copied()
+                    .chain(data.iter().map(|x| x.as_str()))
+                    .chain(enums.iter().map(|x| x.as_str()));
+                let hint = did_you_mean(base, candidates);
+                let off = src.find(base).unwrap_or(0);
+                return Err(err_at(src, off, format!("Unknown type '{}'{}", base, hint)));
+            }
+            for a in split_type_args(inner) {
+                validate_type_str(src, a, data, enums, type_params)?;
+            }
+            return Ok(());
+        }
+    }
+    if KNOWN_BUILTIN_TYPES.contains(&s)
+        || data.contains(s)
+        || enums.contains(s)
+        || type_params.iter().any(|p| p == s)
+    {
+        return Ok(());
+    }
+    let candidates = KNOWN_BUILTIN_TYPES
+        .iter()
+        .copied()
+        .chain(data.iter().map(|x| x.as_str()))
+        .chain(enums.iter().map(|x| x.as_str()))
+        .chain(type_params.iter().map(|x| x.as_str()));
+    let hint = did_you_mean(s, candidates);
+    let off = src.find(s).unwrap_or(0);
+    Err(err_at(src, off, format!("Unknown type '{}'{}", s, hint)))
 }
 
 fn substitute_ty(ty: &Ty, params: &[String], args: &[Ty]) -> Ty {
@@ -217,7 +328,9 @@ fn substitute_ty(ty: &Ty, params: &[String], args: &[Ty]) -> Ty {
         Ty::Vec(t) => Ty::Vec(Box::new(substitute_ty(t, params, args))),
         Ty::Option(t) => Ty::Option(Box::new(substitute_ty(t, params, args))),
         Ty::Promise(t) => Ty::Promise(Box::new(substitute_ty(t, params, args))),
+        Ty::Result(ok, err) => Ty::Result(Box::new(substitute_ty(ok, params, args)), Box::new(substitute_ty(err, params, args))),
         Ty::Record(t) => Ty::Record(Box::new(substitute_ty(t, params, args))),
+        Ty::Fn(ps, ret) => Ty::Fn(ps.iter().map(|p| substitute_ty(p, params, args)).collect(), Box::new(substitute_ty(ret, params, args))),
         Ty::Data(n, a) => Ty::Data(n.clone(), a.iter().map(|x| substitute_ty(x, params, args)).collect()),
         Ty::Enum(n, a) => Ty::Enum(n.clone(), a.iter().map(|x| substitute_ty(x, params, args)).collect()),
         other => other.clone(),
@@ -237,7 +350,11 @@ fn is_assignable(expected: &Ty, actual: &Ty) -> bool {
         (Ty::Option(e), a) => is_assignable(e, a),
         (Ty::Vec(e), Ty::Vec(a)) => is_assignable(e, a),
         (Ty::Promise(e), Ty::Promise(a)) => is_assignable(e, a),
+        (Ty::Result(eo, ee), Ty::Result(ao, ae)) => is_assignable(eo, ao) && is_assignable(ee, ae),
         (Ty::Record(e), Ty::Record(a)) => is_assignable(e, a),
+        (Ty::Fn(ep, er), Ty::Fn(ap, ar)) => {
+            ep.len() == ap.len() && ep.iter().zip(ap).all(|(x, y)| is_assignable(x, y)) && is_assignable(er, ar)
+        }
         (Ty::Data(en, ea), Ty::Data(an, aa)) if en == an => {
             ea.is_empty() || aa.is_empty() || (ea.len() == aa.len() && ea.iter().zip(aa).all(|(x, y)| is_assignable(x, y)))
         }
@@ -315,10 +432,15 @@ pub fn check_program(
         contexts: HashMap::new(),
         views: HashMap::new(),
         view_states: HashMap::new(),
+        view_state_params: HashMap::new(),
+        view_regions: HashMap::new(),
         view_vars: HashMap::new(),
     };
 
     for d in data_decls {
+        for f in &d.fields {
+            validate_type_str(src, &f.field_type, &data_names, &enum_names, &d.type_params)?;
+        }
         let fields = d
             .fields
             .iter()
@@ -328,6 +450,11 @@ pub fn check_program(
     }
 
     for e in enums {
+        for v in &e.variants {
+            if let Some(pt) = &v.payload_type {
+                validate_type_str(src, pt, &data_names, &enum_names, &e.type_params)?;
+            }
+        }
         let variants = e
             .variants
             .iter()
@@ -343,12 +470,20 @@ pub fn check_program(
     }
 
     for ex in externs {
+        for p in &ex.params {
+            validate_type_str(src, &p.param_type, &data_names, &enum_names, &[])?;
+        }
+        validate_type_str(src, &ex.return_type, &data_names, &enum_names, &[])?;
         let params = ex.params.iter().map(|p| (p.name.clone(), parse_ty(&p.param_type, &data_names, &enum_names))).collect();
         let ret = parse_ty(&ex.return_type, &data_names, &enum_names);
         env.externs.insert(ex.name.clone(), (params, ret));
     }
 
     for f in functions {
+        for p in &f.params {
+            validate_type_str(src, &p.param_type, &data_names, &enum_names, &[])?;
+        }
+        validate_type_str(src, &f.return_type, &data_names, &enum_names, &[])?;
         let params = f.params.iter().map(|p| (p.name.clone(), parse_ty(&p.param_type, &data_names, &enum_names))).collect();
         let ret = parse_ty(&f.return_type, &data_names, &enum_names);
         env.externs.insert(f.name.clone(), (params, ret));
@@ -357,21 +492,42 @@ pub fn check_program(
     for ctx in contexts {
         let mut fields = HashMap::new();
         for s in &ctx.stores {
+            validate_type_str(src, &s.store_type, &data_names, &enum_names, &[])?;
             fields.insert(s.name.clone(), parse_ty(&s.store_type, &data_names, &enum_names));
         }
         for d in &ctx.derived {
+            validate_type_str(src, &d.derived_type, &data_names, &enum_names, &[])?;
             fields.insert(d.name.clone(), parse_ty(&d.derived_type, &data_names, &enum_names));
+        }
+        let mut ctx_regs = HashMap::new();
+        for reg in &ctx.regions {
+            fields.insert(reg.name.clone(), Ty::Region(reg.name.clone()));
+            ctx_regs.insert(reg.name.clone(), reg.states.iter().map(|s| s.name.clone()).collect());
         }
         let mut effs = HashMap::new();
         for ef in &ctx.effects {
+            for p in &ef.params {
+                validate_type_str(src, &p.param_type, &data_names, &enum_names, &[])?;
+            }
             let ps = ef.params.iter().map(|p| (p.name.clone(), parse_ty(&p.param_type, &data_names, &enum_names))).collect();
             effs.insert(ef.name.clone(), ps);
         }
-        env.view_vars.insert(format!("@ctx:{}", ctx.name), fields.clone());
+        let key = format!("@ctx:{}", ctx.name);
+        env.view_regions.insert(key.clone(), ctx_regs);
+        env.view_vars.insert(key, fields.clone());
         env.contexts.insert(ctx.name.clone(), (fields, effs));
     }
 
     for v in views {
+        for p in &v.params {
+            validate_type_str(src, &p.param_type, &data_names, &enum_names, &v.type_params)?;
+        }
+        for s in &v.stores {
+            validate_type_str(src, &s.store_type, &data_names, &enum_names, &v.type_params)?;
+        }
+        for d in &v.derived {
+            validate_type_str(src, &d.derived_type, &data_names, &enum_names, &v.type_params)?;
+        }
         let params: Vec<(String, Ty)> = v
             .params
             .iter()
@@ -379,6 +535,16 @@ pub fn check_program(
             .collect();
         env.views.insert(v.name.clone(), params.clone());
         env.view_states.insert(v.name.clone(), v.states.iter().map(|s| s.name.clone()).collect());
+        let mut sp_map = HashMap::new();
+        for s in &v.states {
+            let mut sps = Vec::new();
+            for p in &s.params {
+                validate_type_str(src, &p.param_type, &data_names, &enum_names, &v.type_params)?;
+                sps.push((p.name.clone(), parse_ty_with_params(&p.param_type, &data_names, &enum_names, &v.type_params)));
+            }
+            sp_map.insert(s.name.clone(), sps);
+        }
+        env.view_state_params.insert(v.name.clone(), sp_map);
 
         let mut scope = HashMap::new();
         scope.insert("route".to_string(), Ty::RouteInfo);
@@ -388,6 +554,12 @@ pub fn check_program(
             }
             scope.insert(ctx_name.clone(), Ty::Context(ctx_name.clone()));
         }
+        let mut v_regs = HashMap::new();
+        for reg in &v.regions {
+            scope.insert(reg.name.clone(), Ty::Region(reg.name.clone()));
+            v_regs.insert(reg.name.clone(), reg.states.iter().map(|s| s.name.clone()).collect());
+        }
+        env.view_regions.insert(v.name.clone(), v_regs);
         for (n, ty) in params {
             scope.insert(n, ty);
         }
@@ -469,6 +641,15 @@ pub fn check_program(
                     scope.insert(p.name.clone(), parse_ty(&p.param_type, &data_names, &enum_names));
                 }
                 let mut tc = Checker::new(&env, view, scope);
+                tc.check_statements(tokens)?;
+            }
+            CheckItem::RegionEffectBody { view, region, params, tokens } => {
+                let mut scope = env.view_vars.get(view).cloned().unwrap_or_default();
+                for p in params {
+                    scope.insert(p.name.clone(), parse_ty(&p.param_type, &data_names, &enum_names));
+                }
+                let mut tc = Checker::new(&env, view, scope);
+                tc.region = Some(region.as_str());
                 tc.check_statements(tokens)?;
             }
             CheckItem::FnBody { name, params, return_type: _, tokens } => {
@@ -577,6 +758,11 @@ fn scope_with_locals(env: &Env<'_>, view: &str, locals: &[(String, Option<String
         let ty = match hint.as_deref() {
             Some("RouteParams") => Ty::Record(Box::new(Ty::String)),
             Some("CatchError") => Ty::CatchError,
+            Some(t) if t.starts_with("Type:") => {
+                let data_names: HashSet<String> = env.data.keys().cloned().collect();
+                let enum_names: HashSet<String> = env.enums.keys().cloned().collect();
+                parse_ty(&t[5..], &data_names, &enum_names)
+            }
             Some(s) if s.starts_with("EnumPayload:") => {
                 let parts: Vec<&str> = s.splitn(4, ':').collect();
                 if parts.len() == 4 {
@@ -617,12 +803,13 @@ fn scope_with_locals(env: &Env<'_>, view: &str, locals: &[(String, Option<String
 struct Checker<'a> {
     env: &'a Env<'a>,
     view: &'a str,
+    region: Option<&'a str>,
     scope: HashMap<String, Ty>,
 }
 
 impl<'a> Checker<'a> {
     fn new(env: &'a Env<'a>, view: &'a str, scope: HashMap<String, Ty>) -> Self {
-        Self { env, view, scope }
+        Self { env, view, region: None, scope }
     }
 
     fn text(&self, t: &Token) -> &'a str {
@@ -657,11 +844,133 @@ impl<'a> Checker<'a> {
                 i = (self.find_stmt_end(toks, i + 1) + 1).min(toks.len());
                 continue;
             }
+            if self.is(&toks[i], "spawn") {
+                if let Some(brace) = self.find_top_level(toks, i + 1, "{") {
+                    let call_ty = self.check_expr(&toks[i + 1..brace], None)?;
+                    let (ok_ty, err_ty) = match call_ty {
+                        Ty::Promise(inner) => match *inner {
+                            Ty::Result(ok, err) => (*ok, *err),
+                            other => (other, Ty::String),
+                        },
+                        Ty::Result(ok, err) => (*ok, *err),
+                        other => (other, Ty::String),
+                    };
+                    if let Some(close) = self.find_matching(toks, brace, "{", "}") {
+                        // Typecheck Ok(...) => ... and Err(...) => ... arms
+                        let arm_toks = &toks[brace + 1..close];
+                        let mut k = 0;
+                        while k < arm_toks.len() {
+                            if let Some(arrow) = self.find_top_level(arm_toks, k, "=>") {
+                                let pat = &arm_toks[k..arrow];
+                                let is_err = pat.first().is_some_and(|t| self.is(t, "Err"));
+                                let bind_name = if pat.len() >= 4 && self.is(&pat[1], "(") && pat[2].kind == Kind::Ident {
+                                    let b = self.text(&pat[2]);
+                                    if b != "_" { Some(b.to_string()) } else { None }
+                                } else {
+                                    None
+                                };
+                                let j = arrow + 1;
+                                if j < arm_toks.len() && self.is(&arm_toks[j], "{") {
+                                    if let Some(ac) = self.find_matching(arm_toks, j, "{", "}") {
+                                        let saved = self.scope.clone();
+                                        if let Some(bn) = bind_name {
+                                            self.scope.insert(bn, if is_err { err_ty.clone() } else { ok_ty.clone() });
+                                        }
+                                        self.check_statements(&arm_toks[j + 1..ac])?;
+                                        self.scope = saved;
+                                        k = ac + 1;
+                                        if k < arm_toks.len() && (self.is(&arm_toks[k], ",") || self.is(&arm_toks[k], ";")) {
+                                            k += 1;
+                                        }
+                                        continue;
+                                    }
+                                } else if j < arm_toks.len() {
+                                    let end = self
+                                        .find_top_level(arm_toks, j, ",")
+                                        .or_else(|| self.find_top_level(arm_toks, j, ";"))
+                                        .unwrap_or(arm_toks.len());
+                                    let saved = self.scope.clone();
+                                    if let Some(bn) = bind_name {
+                                        self.scope.insert(bn, if is_err { err_ty.clone() } else { ok_ty.clone() });
+                                    }
+                                    self.check_statements(&arm_toks[j..end])?;
+                                    self.scope = saved;
+                                    k = (end + 1).min(arm_toks.len());
+                                    continue;
+                                }
+                            }
+                            break;
+                        }
+                        i = close + 1;
+                        if i < toks.len() && self.is(&toks[i], ";") {
+                            i += 1;
+                        }
+                        continue;
+                    }
+                }
+                i += 1;
+                continue;
+            }
             if self.is(&toks[i], "transition") {
                 if let Some(t) = toks.get(i + 1) {
                     if t.kind == Kind::Ident {
-                        let target = self.text(t);
-                        self.check_state_exists(target, t.start)?;
+                        let first = self.text(t);
+                        if toks.get(i + 2).is_some_and(|d| self.is(d, "."))
+                            && toks.get(i + 3).is_some_and(|s| s.kind == Kind::Ident)
+                        {
+                            let rstate = self.text(&toks[i + 3]);
+                            if let Some(regs) = self.env.view_regions.get(self.view) {
+                                if let Some(valid) = regs.get(first) {
+                                    if !valid.contains(rstate) {
+                                        let hint = did_you_mean(rstate, valid.iter().map(|s| s.as_str()));
+                                        return self.err(toks[i + 3].start, format!("Unknown state '{}' in region '{}.{}'{}", rstate, self.view, first, hint));
+                                    }
+                                }
+                            }
+                        } else {
+                            self.check_state_exists(first, t.start)?;
+                            // Check state payload arguments if target state declares payload params
+                            let expected_params = if self.region.is_some() {
+                                Vec::new()
+                            } else {
+                                self.env
+                                    .view_state_params
+                                    .get(self.view)
+                                    .and_then(|m| m.get(first))
+                                    .cloned()
+                                    .unwrap_or_default()
+                            };
+                            let passed_args = if toks.get(i + 2).is_some_and(|o| self.is(o, "(")) {
+                                if let Some(close) = self.find_matching(toks, i + 2, "(", ")") {
+                                    self.split_args(&toks[i + 3..close])
+                                } else {
+                                    Vec::new()
+                                }
+                            } else {
+                                Vec::new()
+                            };
+                            if passed_args.len() != expected_params.len() {
+                                return self.err(
+                                    t.start,
+                                    format!(
+                                        "State '{}' expects {} payload argument(s), got {}",
+                                        first,
+                                        expected_params.len(),
+                                        passed_args.len()
+                                    ),
+                                );
+                            }
+                            for (idx, (arg_toks, (pname, pty))) in passed_args.iter().zip(expected_params.iter()).enumerate() {
+                                let actual = self.check_expr(arg_toks, Some(pty))?;
+                                if !is_assignable(pty, &actual) {
+                                    let a_at = arg_toks.first().map(|x| x.start).unwrap_or(t.start);
+                                    return self.err(
+                                        a_at,
+                                        format!("Payload argument {} ('{}') of state '{}' expects {}, got {}", idx + 1, pname, first, pty, actual),
+                                    );
+                                }
+                            }
+                        }
                     }
                 }
                 i = (self.find_stmt_end(toks, i + 1) + 1).min(toks.len());
@@ -898,6 +1207,15 @@ impl<'a> Checker<'a> {
     }
 
     fn check_state_exists(&self, state: &str, at: usize) -> Result<(), CompileError> {
+        if let Some(reg) = self.region {
+            if let Some(valid) = self.env.view_regions.get(self.view).and_then(|m| m.get(reg)) {
+                if !valid.contains(state) {
+                    let hint = did_you_mean(state, valid.iter().map(|s| s.as_str()));
+                    return self.err(at, format!("Unknown state '{}' in region '{}.{}'{}", state, self.view, reg, hint));
+                }
+            }
+            return Ok(());
+        }
         if let Some(states) = self.env.view_states.get(self.view) {
             if !states.contains(state) {
                 let hint = closest(state, states.iter().map(|s| s.as_str()))
@@ -1011,10 +1329,14 @@ impl<'a> Checker<'a> {
             }
             return Ok(Ty::Number);
         }
-        // Unary !, -, +
+        // Unary !, -, +, typeof
         if self.is(&toks[0], "!") {
             self.check_expr(&toks[1..], None)?;
             return Ok(Ty::Bool);
+        }
+        if self.is(&toks[0], "typeof") {
+            self.check_expr(&toks[1..], None)?;
+            return Ok(Ty::String);
         }
         if self.is(&toks[0], "-") || self.is(&toks[0], "+") {
             let t = self.check_expr(&toks[1..], None)?;
@@ -1032,6 +1354,7 @@ impl<'a> Checker<'a> {
         let (mut ty, mut idx) = self.check_primary(toks, expected)?;
         while idx < toks.len() {
             if self.is(&toks[idx], ".") || self.is(&toks[idx], "?.") {
+                let is_optional = self.is(&toks[idx], "?.");
                 idx += 1;
                 if idx >= toks.len() {
                     break;
@@ -1039,17 +1362,31 @@ impl<'a> Checker<'a> {
                 let member = self.text(&toks[idx]).to_string();
                 let mem_at = toks[idx].start;
                 idx += 1;
+                let unwrapped = match &ty {
+                    Ty::Option(inner) if is_optional => (**inner).clone(),
+                    other => other.clone(),
+                };
                 // Method call `.member(...)`
                 if idx < toks.len() && self.is(&toks[idx], "(") {
                     if let Some(close) = self.find_matching(toks, idx, "(", ")") {
                         let args = self.split_args(&toks[idx + 1..close]);
-                        ty = self.check_method_call(&ty, &member, &args, mem_at)?;
+                        let res = self.check_method_call(&unwrapped, &member, &args, mem_at)?;
+                        ty = if is_optional && !matches!(res, Ty::Any | Ty::Option(_)) {
+                            Ty::Option(Box::new(res))
+                        } else {
+                            res
+                        };
                         idx = close + 1;
                         continue;
                     }
                 }
                 // Field access `.member`
-                ty = self.check_field_access(&ty, &member, mem_at)?;
+                let res = self.check_field_access(&unwrapped, &member, mem_at)?;
+                ty = if is_optional && !matches!(res, Ty::Any | Ty::Option(_)) {
+                    Ty::Option(Box::new(res))
+                } else {
+                    res
+                };
             } else if self.is(&toks[idx], "[") {
                 if let Some(close) = self.find_matching(toks, idx, "[", "]") {
                     self.check_expr(&toks[idx + 1..close], None)?;
@@ -1332,6 +1669,7 @@ impl<'a> Checker<'a> {
                 }
                 Ok(Ty::Any)
             }
+            Ty::Region(_) if field == "state" => Ok(Ty::String),
             Ty::Record(v) => Ok((**v).clone()),
             _ => Ok(Ty::Any),
         }

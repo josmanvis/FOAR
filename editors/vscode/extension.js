@@ -41,7 +41,10 @@ function handleMessage(msg) {
         d.range.end.line,
         d.range.end.character,
       );
-      return new vscode.Diagnostic(range, d.message, vscode.DiagnosticSeverity.Error);
+      const sev = d.severity === 2 ? vscode.DiagnosticSeverity.Warning : vscode.DiagnosticSeverity.Error;
+      const diag = new vscode.Diagnostic(range, d.message, sev);
+      if (d.code) diag.code = d.code;
+      return diag;
     });
     diagCollection.set(uri, diags);
   }
@@ -144,6 +147,107 @@ async function activate(context) {
         );
       },
     }),
+    vscode.languages.registerDocumentSymbolProvider('foar', {
+      async provideDocumentSymbols(doc) {
+        const res = await request('textDocument/documentSymbol', { textDocument: { uri: doc.uri.toString() } });
+        return (res || []).map((s) => {
+          const r = s.location.range;
+          return new vscode.SymbolInformation(
+            s.name,
+            s.kind,
+            '',
+            new vscode.Location(doc.uri, new vscode.Range(r.start.line, r.start.character, r.end.line, r.end.character)),
+          );
+        });
+      },
+    }),
+    vscode.languages.registerReferenceProvider('foar', {
+      async provideReferences(doc, pos) {
+        const res = await request('textDocument/references', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+        });
+        return (res || []).map((loc) => new vscode.Location(
+          vscode.Uri.parse(loc.uri),
+          new vscode.Range(loc.range.start.line, loc.range.start.character, loc.range.end.line, loc.range.end.character),
+        ));
+      },
+    }),
+    vscode.languages.registerRenameProvider('foar', {
+      async provideRenameEdits(doc, pos, newName) {
+        const res = await request('textDocument/rename', {
+          textDocument: { uri: doc.uri.toString() },
+          position: { line: pos.line, character: pos.character },
+          newName,
+        });
+        if (!res || !res.changes) return null;
+        const ws = new vscode.WorkspaceEdit();
+        for (const [u, edits] of Object.entries(res.changes)) {
+          const targetUri = vscode.Uri.parse(u);
+          for (const e of edits) {
+            ws.replace(targetUri, new vscode.Range(e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character), e.newText);
+          }
+        }
+        return ws;
+      },
+    }),
+    vscode.languages.registerDocumentFormattingEditProvider('foar', {
+      async provideDocumentFormattingEdits(doc) {
+        const res = await request('textDocument/formatting', { textDocument: { uri: doc.uri.toString() } });
+        return (res || []).map((e) => vscode.TextEdit.replace(
+          new vscode.Range(e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character),
+          e.newText,
+        ));
+      },
+    }),
+    vscode.languages.registerCodeActionsProvider('foar', {
+      async provideCodeActions(doc, _range, ctx) {
+        const diags = (ctx.diagnostics || []).map((d) => ({
+          message: d.message,
+          range: { start: { line: d.range.start.line, character: d.range.start.character }, end: { line: d.range.end.line, character: d.range.end.character } },
+        }));
+        const res = await request('textDocument/codeAction', {
+          textDocument: { uri: doc.uri.toString() },
+          context: { diagnostics: diags },
+        });
+        return (res || []).map((a) => {
+          const ca = new vscode.CodeAction(a.title, vscode.CodeActionKind.QuickFix);
+          if (a.edit?.changes) {
+            const ws = new vscode.WorkspaceEdit();
+            for (const [u, edits] of Object.entries(a.edit.changes)) {
+              const targetUri = vscode.Uri.parse(u);
+              for (const e of edits) {
+                ws.replace(targetUri, new vscode.Range(e.range.start.line, e.range.start.character, e.range.end.line, e.range.end.character), e.newText);
+              }
+            }
+            ca.edit = ws;
+          }
+          return ca;
+        });
+      },
+    }),
+    vscode.languages.registerSignatureHelpProvider(
+      'foar',
+      {
+        async provideSignatureHelp(doc, pos) {
+          const res = await request('textDocument/signatureHelp', {
+            textDocument: { uri: doc.uri.toString() },
+            position: { line: pos.line, character: pos.character },
+          });
+          if (!res || !res.signatures || !res.signatures.length) return null;
+          const help = new vscode.SignatureHelp();
+          help.signatures = res.signatures.map((s) => {
+            const si = new vscode.SignatureInformation(s.label);
+            si.parameters = (s.parameters || []).map((p) => new vscode.ParameterInformation(p.label));
+            return si;
+          });
+          help.activeSignature = res.activeSignature || 0;
+          help.activeParameter = res.activeParameter || 0;
+          return help;
+        },
+      },
+      '(', ',',
+    ),
   );
 }
 

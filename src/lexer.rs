@@ -8,7 +8,7 @@ use logos::Logos;
 #[logos(skip r"//[^\n]*")]
 #[logos(skip r"/\*([^*]|\*[^/])*\*/")]
 enum Raw {
-    #[regex(r"->|=>|==|!=|<=|>=|\+=|-=|&&|\|\|")]
+    #[regex(r"\.\.\.|\.\.=|\.\.|===|!==|->|=>|==|!=|<=|>=|\+=|-=|\*=|/=|%=|&&|\|\||\?\.|\?\?")]
     Op,
     #[regex(r#""([^"\\]|\\.)*""#)]
     Str,
@@ -41,14 +41,60 @@ pub struct Token {
 }
 
 pub fn unescape(quoted: &str) -> String {
-    let inner = &quoted[1..quoted.len() - 1];
+    let inner = if quoted.len() >= 2 { &quoted[1..quoted.len() - 1] } else { quoted };
     let mut out = String::with_capacity(inner.len());
-    let mut chars = inner.chars();
+    let mut chars = inner.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\\' {
             match chars.next() {
                 Some('n') => out.push('\n'),
+                Some('r') => out.push('\r'),
                 Some('t') => out.push('\t'),
+                Some('0') => out.push('\0'),
+                Some('u') => {
+                    if chars.peek() == Some(&'{') {
+                        chars.next();
+                        let mut hex = String::new();
+                        while let Some(&hc) = chars.peek() {
+                            chars.next();
+                            if hc == '}' {
+                                break;
+                            }
+                            hex.push(hc);
+                        }
+                        if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                            if let Some(ch) = char::from_u32(cp) {
+                                out.push(ch);
+                                continue;
+                            }
+                        }
+                        out.push_str("\\u{");
+                        out.push_str(&hex);
+                        out.push('}');
+                    } else {
+                        let mut hex = String::with_capacity(4);
+                        for _ in 0..4 {
+                            if let Some(&hc) = chars.peek() {
+                                if hc.is_ascii_hexdigit() {
+                                    hex.push(hc);
+                                    chars.next();
+                                } else {
+                                    break;
+                                }
+                            }
+                        }
+                        if hex.len() == 4 {
+                            if let Ok(cp) = u32::from_str_radix(&hex, 16) {
+                                if let Some(ch) = char::from_u32(cp) {
+                                    out.push(ch);
+                                    continue;
+                                }
+                            }
+                        }
+                        out.push_str("\\u");
+                        out.push_str(&hex);
+                    }
+                }
                 Some(o) => out.push(o),
                 None => {}
             }

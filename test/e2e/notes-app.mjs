@@ -161,7 +161,7 @@ await step('Highlight: select text, 🖍, Mint swatch', async () => {
   await ev(`selectText('Pastéis de Belém')`);
   await page.sleep(50);
   await page.click(`$t('.f4-view-FormatButtons button', '🖍')`);
-  await page.click(`document.querySelector('.f4-view-Swatch button[title="Mint"]')`);
+  await page.click(`document.querySelector('.f4-view-Swatch[title="Mint"], .f4-view-Swatch button[title="Mint"]')`);
   await page.waitFor(`[...ed().querySelectorAll('span')].some((s) => s.style.backgroundColor && s.textContent.includes('Belém'))`);
   return ev(`[...ed().querySelectorAll('span')].find((s) => s.textContent.includes('Belém')).style.backgroundColor`);
 });
@@ -281,7 +281,7 @@ await step('inside a folder, rows have no folder label', async () => {
   return ev(`[...document.querySelectorAll('.f4-view-NoteRow')].every((r) => !r.textContent.includes('📁'))`);
 });
 await step('tag chip filters notes', async () => {
-  await page.click(`$t('.f4-view-TagChip button', '#recipes')`);
+  await page.click(`$t('.f4-view-TagChip', '#recipes')`);
   await page.waitFor(`root().view === 'tag:recipes'`);
   return ev(`rows().join(', ')`);
 });

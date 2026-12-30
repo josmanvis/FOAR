@@ -1,8 +1,11 @@
 //! foar CLI
 //!   foar init [dir] / foar dev [dir] / foar build (in a project) / foar upgrade
-//!   foar build <file.foar | -> [-o <out>] [--format json|js] [--pretty] [--runtime <path>]
+//!   foar build <file.foar | -> [-o <out>] [--format json|js|js-map|webcomponent|react] [--target web|canvas] [--tag <tag>] [--sourcemap] [--pretty] [--runtime <path>] [--root <dir>]
 //!   foar build - --project      (stdin: {"entry", "files": {path: source}})
-//!   foar check <file.foar>
+//!   foar check <file.foar> [--strict] [--format json] [--root <dir>]
+//!   foar graph <file.foar> [--format mermaid|json] [-o <out>] [--root <dir>]
+//!   foar typegen <file.foar> [-o <types.d.ts>] [--root <dir>]
+//!   foar test <files...>
 //!   foar i18n <locales-dir> <source files...> [--fallback en] [--format json]
 use std::io::{Read, Write};
 use std::process::exit;
@@ -12,7 +15,7 @@ use dev::paint;
 
 fn usage() -> ! {
     eprintln!(
-        "foar {}\n\nStart:\n  foar init [dir]             a new project (app.foar, index.html, foar.toml)\n  foar dev [dir] [--port N]   serve it with live reload\n  foar build                  write dist/ (index.html, app.js, foar-runtime.js)\n  foar upgrade [version]      install the latest foar (or a given one)\n\nUsage:\n  foar build <file.foar | -> [-o <out>] [--format json|js] [--pretty] [--runtime <path>]\n  foar check <file.foar>\n  foar fmt <files...> [--check]\n  foar init [dir]\n  foar add <name> --path <dir> | --git <url> | --version <ver> [--registry <url>]\n  foar install [--frozen]\n  foar pkg [--verify]\n  foar lsp\n  foar i18n <locales-dir> <source files...> [--fallback en] [--format json]\n\n  --format json   program JSON for createFoarRuntime (default)\n  --format js     ES module exporting {{ program, mount, hydrate, hydrateIslands, renderToString, renderToStringAsync, renderToStream, createI18n }}\n  --runtime       import path of foar-runtime.js in the JS module (default ./foar-runtime.js)\n  -               read source from stdin\n  --project       with -: stdin is a project {{\"entry\", \"files\": {{path: source}}}}\n\nA file is compiled together with its imports (relative paths or @package via foar.toml).",
+        "foar {}\n\nStart:\n  foar init [dir]             a new project (app.foar, index.html, foar.toml)\n  foar dev [dir] [--port N]   serve it with live reload + FSM inspector\n  foar build                  write dist/ (index.html, app.js, foar-runtime.js)\n  foar upgrade [version]      install the latest foar (or a given one)\n\nUsage:\n  foar build <file.foar | -> [-o <out>] [--format json|js|js-map|webcomponent|react] [--target web|canvas] [--tag <tag>] [--sourcemap] [--pretty] [--runtime <path>] [--root <dir>]\n  foar check <file.foar> [--strict] [--format json] [--root <dir>]\n  foar graph <file.foar> [--format mermaid|json] [-o <out>] [--root <dir>]\n  foar typegen <file.foar> [-o <types.d.ts>] [--root <dir>]\n  foar test <files...>\n  foar fmt <files...> [--check]\n  foar init [dir]\n  foar add <name> --path <dir> | --git <url> | --version <ver> [--registry <url>]\n  foar install [--frozen]\n  foar pkg [--verify]\n  foar lsp\n  foar i18n <locales-dir> <source files...> [--fallback en] [--format json]\n\n  --format json          program JSON for createFoarRuntime (default)\n  --format js            compact AOT ES module with direct DOM factories\n  --format js-map        JSON {{ code, map }} with Source Map v3 (for bundlers)\n  --format webcomponent  standards-compliant Custom Element wrapper (--tag foar-app)\n  --format react         zero-overhead React component wrapper\n  --target canvas        self-contained HTML5 Canvas 2D backend\n  --sourcemap            emit .map source map sidecar alongside -o <out>\n  --strict               treat compiler warnings (FSM / WCAG) as errors in `foar check`\n  --root <dir>           root directory for bare import resolution\n  --runtime              import path of foar-runtime.js in JS output (default ./foar-runtime.js)\n  -                      read source from stdin\n  --project              with -: stdin is a project {{\"entry\", \"files\": {{path: source}}}}\n\nA file is compiled together with its imports (relative paths or @package via foar.toml).",
         foar::version()
     );
     exit(2)
@@ -81,13 +84,27 @@ fn main() {
             dev::upgrade_cmd(&args[1..]);
             return;
         }
+        "test" => {
+            test_cmd(&args[1..]);
+            return;
+        }
         _ => {}
     }
     let mut input = None;
     let mut out = None;
-    let mut format = "json".to_string();
+    let mut format = match cmd {
+        "graph" => "mermaid",
+        "check" => "text",
+        _ => "json",
+    }
+    .to_string();
+    let mut target = "web".to_string();
+    let mut tag = None;
+    let mut root_override: Option<String> = None;
     let mut pretty = false;
     let mut project = false;
+    let mut strict = false;
+    let mut sourcemap = false;
     let mut runtime = "./foar-runtime.js".to_string();
     let mut i = 1;
     while i < args.len() {
@@ -100,12 +117,26 @@ fn main() {
                 i += 1;
                 format = args.get(i).cloned().unwrap_or_default();
             }
+            "--target" | "-t" => {
+                i += 1;
+                target = args.get(i).cloned().unwrap_or_default();
+            }
+            "--tag" => {
+                i += 1;
+                tag = args.get(i).cloned();
+            }
+            "--root" => {
+                i += 1;
+                root_override = args.get(i).cloned();
+            }
             "--runtime" => {
                 i += 1;
                 runtime = args.get(i).cloned().unwrap_or_default();
             }
             "--pretty" | "-p" => pretty = true,
             "--project" => project = true,
+            "--strict" => strict = true,
+            "--sourcemap" => sourcemap = true,
             a if input.is_none() => input = Some(a.to_string()),
             a => {
                 eprintln!("foar: unexpected argument {}", a);
@@ -127,57 +158,145 @@ fn main() {
         println!("{}", out);
         exit(if out.starts_with("{\"error\"") { 1 } else { 0 })
     }
-    // A file is compiled with everything it imports (see src/project.rs);
-    // stdin is a single self-contained source.
-    let compiled = if input == "-" {
-        foar::compile(&read_source(&input))
-    } else {
-        let entry = std::path::Path::new(&input);
-        let root = entry.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-        let name = entry.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if !entry.is_file() {
-            eprintln!("foar: cannot read {}", input);
-            exit(1)
-        }
-        foar::project::load(&name, &mut |p| std::fs::read_to_string(root.join(p)).ok()).and_then(|files| foar::project::compile_files(&files)).map_err(|mut e| {
-            if let Some(f) = &e.file {
-                e.file = Some(root.join(f).to_string_lossy().trim_start_matches("./").to_string());
-            }
-            e
-        })
-    };
+    let (compiled, raw_entry_src) = compile_input_with_warnings(&input, root_override.as_deref());
     let show = |e: &foar::CompileError| if e.file.is_some() { e.to_string() } else { format!("{}:{}", input, e) };
 
     match cmd {
         "check" => match compiled {
-            Ok(p) => println!(
-                "✓ {}: {} view(s), {} data type(s), {} enum(s), {} extern(s), {} bytes of CSS",
-                input,
-                p.views.len(),
-                p.data_decls.len(),
-                p.enums.len(),
-                p.externs.len(),
-                p.css.len()
-            ),
+            Ok((p, warnings)) => {
+                if format == "json" {
+                    println!(
+                        "{}",
+                        serde_json::json!({
+                            "ok": !(strict && !warnings.is_empty()),
+                            "views": p.views.len(),
+                            "data": p.data_decls.len(),
+                            "enums": p.enums.len(),
+                            "externs": p.externs.len(),
+                            "cssBytes": p.css.len(),
+                            "warnings": warnings,
+                        })
+                    );
+                } else {
+                    for w in &warnings {
+                        eprintln!("{} {}", paint("33", "warning"), w);
+                    }
+                    println!(
+                        "✓ {}: {} view(s), {} data type(s), {} enum(s), {} extern(s), {} bytes of CSS{}",
+                        input,
+                        p.views.len(),
+                        p.data_decls.len(),
+                        p.enums.len(),
+                        p.externs.len(),
+                        p.css.len(),
+                        if warnings.is_empty() { String::new() } else { format!(" ({} warning(s))", warnings.len()) }
+                    );
+                }
+                if strict && !warnings.is_empty() {
+                    exit(1);
+                }
+            }
+            Err(e) => {
+                if format == "json" {
+                    println!("{}", serde_json::json!({ "ok": false, "error": e }));
+                } else {
+                    eprintln!("{}", show(&e));
+                }
+                exit(1)
+            }
+        },
+        "graph" => match compiled {
+            Ok((p, warnings)) => {
+                let (graphs, _) = foar::fsm::verify_program(raw_entry_src.as_deref().unwrap_or(""), &p);
+                let text = match format.as_str() {
+                    "mermaid" | "mmd" => foar::fsm::to_mermaid(&graphs),
+                    "json" => serde_json::to_string_pretty(&serde_json::json!({
+                        "graphs": graphs,
+                        "warnings": warnings,
+                        "mermaid": foar::fsm::to_mermaid(&graphs),
+                    }))
+                    .unwrap(),
+                    other => {
+                        eprintln!("foar graph: unknown format {} (use mermaid or json)", other);
+                        exit(2)
+                    }
+                };
+                write_or_stdout(out.as_deref(), &text);
+            }
+            Err(e) => {
+                eprintln!("{}", show(&e));
+                exit(1)
+            }
+        },
+        "typegen" => match compiled {
+            Ok((p, _)) => {
+                let dts = foar::typegen::generate_dts(&p);
+                write_or_stdout(out.as_deref(), &dts);
+            }
             Err(e) => {
                 eprintln!("{}", show(&e));
                 exit(1)
             }
         },
         "build" => {
-            let result = match format.as_str() {
-                "json" => compiled.map(|p| if pretty { serde_json::to_string_pretty(&p).unwrap() } else { serde_json::to_string(&p).unwrap() }),
-                "js" => compiled.map(|p| foar::program_to_js_module(&p, &runtime)),
-                other => {
-                    eprintln!("foar: unknown format {}", other);
-                    exit(2)
+            let result: Result<(String, Option<String>), foar::CompileError> = if target == "canvas" {
+                compiled.map(|(p, _)| (foar::codegen::program_to_canvas_module(&p), None))
+            } else if target != "web" {
+                eprintln!("foar: unknown target {} (use web or canvas)", target);
+                exit(2)
+            } else {
+                match format.as_str() {
+                    "json" => compiled.map(|(p, _)| {
+                        let s = if pretty { serde_json::to_string_pretty(&p).unwrap() } else { serde_json::to_string(&p).unwrap() };
+                        (s, None)
+                    }),
+                    "js" => compiled.map(|(p, _)| {
+                        if sourcemap {
+                            let (js, map) = foar::program_to_js_module_with_map(&p, &runtime, &input, raw_entry_src.as_deref());
+                            (js, Some(map))
+                        } else {
+                            (foar::program_to_js_module(&p, &runtime), None)
+                        }
+                    }),
+                    "js-map" => compiled.map(|(p, _)| {
+                        let (js, map) = foar::program_to_js_module_with_map(&p, &runtime, &input, raw_entry_src.as_deref());
+                        let map_val: serde_json::Value = serde_json::from_str(&map).unwrap_or(serde_json::Value::Null);
+                        (serde_json::json!({ "code": js, "map": map_val }).to_string(), None)
+                    }),
+                    "webcomponent" | "wc" => compiled.map(|(p, _)| {
+                        let js = foar::codegen::program_to_webcomponent_module(&p, &runtime, tag.as_deref());
+                        let map = if sourcemap { Some(foar::codegen::generate_sourcemap(&js, &input, raw_entry_src.as_deref())) } else { None };
+                        (js, map)
+                    }),
+                    "react" => compiled.map(|(p, _)| {
+                        let js = foar::codegen::program_to_react_module(&p, &runtime);
+                        let map = if sourcemap { Some(foar::codegen::generate_sourcemap(&js, &input, raw_entry_src.as_deref())) } else { None };
+                        (js, map)
+                    }),
+                    other => {
+                        eprintln!("foar: unknown format {}", other);
+                        exit(2)
+                    }
                 }
             };
             match result {
-                Ok(text) => match out {
+                Ok((mut text, maybe_map)) => match out {
                     Some(path) => {
                         if let Some(parent) = std::path::Path::new(&path).parent().filter(|p| !p.as_os_str().is_empty()) {
                             std::fs::create_dir_all(parent).ok();
+                        }
+                        if let Some(map_json) = maybe_map {
+                            let map_path = format!("{}.map", path);
+                            let map_name = std::path::Path::new(&map_path)
+                                .file_name()
+                                .map(|n| n.to_string_lossy().to_string())
+                                .unwrap_or_else(|| "app.js.map".to_string());
+                            text.push_str(&format!("\n//# sourceMappingURL={}\n", map_name));
+                            std::fs::write(&map_path, map_json).unwrap_or_else(|e| {
+                                eprintln!("foar: cannot write {}: {}", map_path, e);
+                                exit(1)
+                            });
+                            eprintln!("✓ wrote {}", map_path);
                         }
                         std::fs::write(&path, text).unwrap_or_else(|e| {
                             eprintln!("foar: cannot write {}: {}", path, e);
@@ -185,7 +304,8 @@ fn main() {
                         });
                         eprintln!("✓ wrote {}", path);
                         // the module imports ./foar-runtime.js: put (or refresh) the built-in one beside it
-                        if format == "js" && runtime == "./foar-runtime.js" {
+                        let needs_rt = target == "web" && matches!(format.as_str(), "js" | "webcomponent" | "wc" | "react");
+                        if needs_rt && runtime == "./foar-runtime.js" {
                             let beside = std::path::Path::new(&path).with_file_name("foar-runtime.js");
                             let managed = !beside.exists()
                                 || std::fs::read_to_string(&beside).is_ok_and(|s| s.starts_with("/*! FOAR runtime "));
@@ -211,6 +331,146 @@ fn main() {
             }
         }
         _ => usage(),
+    }
+}
+
+fn write_or_stdout(out: Option<&str>, text: &str) {
+    match out {
+        Some(path) => {
+            if let Some(parent) = std::path::Path::new(path).parent().filter(|p| !p.as_os_str().is_empty()) {
+                std::fs::create_dir_all(parent).ok();
+            }
+            std::fs::write(path, text).unwrap_or_else(|e| {
+                eprintln!("foar: cannot write {}: {}", path, e);
+                exit(1)
+            });
+            eprintln!("✓ wrote {}", path);
+        }
+        None => {
+            let mut so = std::io::stdout();
+            so.write_all(text.as_bytes()).unwrap();
+            if !text.ends_with('\n') {
+                so.write_all(b"\n").unwrap();
+            }
+        }
+    }
+}
+
+fn compile_input_with_warnings(
+    input: &str,
+    root_override: Option<&str>,
+) -> (Result<(foar::ast::Program, Vec<foar::Diagnostic>), foar::CompileError>, Option<String>) {
+    if input == "-" {
+        let src = read_source(input);
+        let res = foar::compile_with_warnings(&src);
+        return (res, Some(src));
+    }
+    let entry = std::path::Path::new(input);
+    if !entry.is_file() {
+        eprintln!("foar: cannot read {}", input);
+        exit(1)
+    }
+    let raw = std::fs::read_to_string(entry).ok();
+    let (root, name) = if let Some(r) = root_override {
+        let root_p = std::path::PathBuf::from(r);
+        let rel = entry
+            .strip_prefix(&root_p)
+            .ok()
+            .and_then(|p| p.to_str().map(str::to_string))
+            .unwrap_or_else(|| entry.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default());
+        (root_p, rel)
+    } else {
+        let root_p = entry.parent().map(|p| p.to_path_buf()).unwrap_or_default();
+        let rel = entry.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        (root_p, rel)
+    };
+    let res = foar::project::load(&name, &mut |p| std::fs::read_to_string(root.join(p)).ok())
+        .and_then(|files| foar::project::compile_files_with_warnings(&files))
+        .map_err(|mut e| {
+            if let Some(f) = &e.file {
+                e.file = Some(root.join(f).to_string_lossy().trim_start_matches("./").to_string());
+            }
+            e
+        })
+        .map(|(p, mut warns)| {
+            for w in &mut warns {
+                if let Some(f) = &w.file {
+                    w.file = Some(root.join(f).to_string_lossy().trim_start_matches("./").to_string());
+                }
+            }
+            (p, warns)
+        });
+    (res, raw)
+}
+
+fn test_cmd(args: &[String]) {
+    let mut files: Vec<String> = Vec::new();
+    let mut root_override: Option<String> = None;
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "--root" {
+            i += 1;
+            root_override = args.get(i).cloned();
+        } else {
+            files.push(args[i].clone());
+        }
+        i += 1;
+    }
+    if files.is_empty() {
+        let default_entry = dev::entry_of(std::path::Path::new("."));
+        if std::path::Path::new(&default_entry).is_file() {
+            files.push(default_entry);
+        } else {
+            eprintln!("Usage: foar test <files...> [--root <dir>]");
+            exit(2);
+        }
+    }
+    let tmp_dir = std::env::temp_dir().join(format!("foar-test-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp_dir).unwrap_or_else(|e| {
+        eprintln!("foar test: cannot create temp dir: {}", e);
+        exit(1);
+    });
+    let rt_path = tmp_dir.join("foar-runtime.mjs");
+    std::fs::write(&rt_path, dev::RUNTIME_DEV).unwrap_or_else(|e| {
+        eprintln!("foar test: cannot write runtime: {}", e);
+        exit(1);
+    });
+
+    let mut any_failed = false;
+    for (idx, file) in files.iter().enumerate() {
+        let (compiled, _) = compile_input_with_warnings(file, root_override.as_deref());
+        let (program, _) = match compiled {
+            Ok(pair) => pair,
+            Err(e) => {
+                eprintln!("✗ {}: {}", file, e);
+                any_failed = true;
+                continue;
+            }
+        };
+        if program.tests.is_empty() {
+            println!("  {} (0 test blocks)", file);
+            continue;
+        }
+        println!("Running {} ({} test(s))...", file, program.tests.len());
+        let harness = foar::test_runner::build_test_harness(&program, "./foar-runtime.mjs");
+        let script = tmp_dir.join(format!("test-{}.mjs", idx));
+        std::fs::write(&script, harness).unwrap_or_else(|e| {
+            eprintln!("foar test: cannot write harness: {}", e);
+            exit(1);
+        });
+        let status = std::process::Command::new("node").arg(&script).status();
+        match status {
+            Ok(s) if s.success() => {}
+            Ok(_) => any_failed = true,
+            Err(e) => {
+                eprintln!("foar test: failed to invoke `node`: {}", e);
+                any_failed = true;
+            }
+        }
+    }
+    std::fs::remove_dir_all(&tmp_dir).ok();
+    if any_failed {
+        exit(1);
     }
 }
 

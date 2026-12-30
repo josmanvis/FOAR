@@ -1,0 +1,116 @@
+==================
+Edge Cases: If-Else Chain, Closures, Ternary, Shared Effects, Escapes
+==================
+
+data Edge {
+    from: String,
+    key: i32,
+}
+
+view EdgeView {
+    store flag: bool = true;
+    store value: f64 = 1.5;
+
+    effect SharedReset() {
+        if flag {
+            value -= 0.5;
+        } else if !flag {
+            value += 1.0;
+        } else {
+            return;
+        }
+        let f = || 42;
+        let g = |a, b| a + b;
+        let label = flag ? "yes \{ok\}" : "no";
+    }
+
+    initial state Ready {
+        render {
+            Text("Result: {flag ? 1 : -1}")
+        }
+    }
+}
+
+---
+
+(source_file
+  (data_declaration
+    name: (type_identifier)
+    body: (field_declaration_list
+      (field_declaration
+        name: (property_identifier)
+        type: (type_identifier))
+      (field_declaration
+        name: (property_identifier)
+        type: (type_identifier))))
+  (view_declaration
+    name: (type_identifier)
+    body: (view_body
+      (store_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (boolean_literal))
+      (store_declaration
+        name: (identifier)
+        type: (type_identifier)
+        value: (float_literal))
+      (effect_declaration
+        name: (identifier)
+        parameters: (parameter_list)
+        body: (block
+          (if_statement
+            condition: (identifier)
+            consequence: (block
+              (assignment_statement
+                left: (identifier)
+                right: (float_literal)))
+            alternative: (if_statement
+              condition: (unary_expression
+                operand: (identifier))
+              consequence: (block
+                (assignment_statement
+                  left: (identifier)
+                  right: (float_literal)))
+              alternative: (block
+                (return_statement))))
+          (let_statement
+            name: (identifier)
+            value: (closure_expression
+              parameters: (closure_parameters)
+              body: (integer_literal)))
+          (let_statement
+            name: (identifier)
+            value: (closure_expression
+              parameters: (closure_parameters
+                (identifier)
+                (identifier))
+              body: (binary_expression
+                left: (identifier)
+                right: (identifier))))
+          (let_statement
+            name: (identifier)
+            value: (ternary_expression
+              condition: (identifier)
+              consequence: (string_literal
+                (string_content)
+                (escape_sequence)
+                (string_content)
+                (escape_sequence))
+              alternative: (string_literal
+                (string_content))))))
+      (state_declaration
+        name: (state_identifier)
+        body: (state_body
+          (render_block
+            (widget_node
+              name: (widget_identifier)
+              arguments: (widget_arguments
+                (positional_argument
+                  (string_literal
+                    (string_content)
+                    (string_interpolation
+                      (ternary_expression
+                        condition: (identifier)
+                        consequence: (integer_literal)
+                        alternative: (unary_expression
+                          operand: (integer_literal))))))))))))))

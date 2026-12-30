@@ -38,9 +38,10 @@ The runtime is built into `foar`, so nothing else needs installing.
 ## The compiler
 
 The compiler is written in Rust and builds two ways from the same source: a
-native command-line tool, and a WebAssembly module (≈278 KB gzipped) that the
-playground runs in the browser. Both compile and typecheck the 26-file Notes app
-(≈2,100 lines) in about 13 ms (`node scripts/measure.mjs`).
+native command-line tool (≈1.5 MB), and a WebAssembly module (≈228 KB gzipped)
+that the playground runs in the browser. Both compile, typecheck, and run FSM &
+WCAG verification on the 26-file Notes app (≈2,100 lines) in about 20 ms
+(`node scripts/measure.mjs`).
 
 ```sh
 cargo build --release              # target/release/foar
@@ -50,25 +51,30 @@ pnpm build:wasm                    # web/foar.wasm (needs: rustup target add was
 ### CLI
 
 ```sh
-foar check app.foar                         # parse, resolve imports/@packages, typecheck
-foar fmt app.foar [--check]                 # deterministic formatter (CI-friendly with --check)
-foar build app.foar --pretty                # program JSON (for createFoarRuntime)
-foar build app.foar --format js -o app.js   # ES module: { program, mount, hydrate, hydrateIslands, renderToString, renderToStringAsync, renderToStream, createI18n }
-foar build app.foar --format js --runtime ./foar-runtime.js -o dist/app.js
-foar build - < app.foar                     # one source from stdin
-foar build - --project < project.json       # {"entry", "files": {path: source}} from stdin
-foar init [dir]                             # scaffold app.foar, index.html, foar.toml, .gitignore
-foar dev [dir] [--port N]                   # serve with live reload (compiler + runtime built in)
-foar build                                  # in a project: dist/ with index.html, app.js, foar-runtime.js
-foar upgrade [version]                      # reinstall the latest (or a given) release in place
+foar check app.foar [--strict] [--format json] [--root dir] # parse, resolve imports/@packages, typecheck, FSM & WCAG lints
+foar graph app.foar [--format mermaid|json] [-o graph.mmd]  # export verified state-machine graph
+foar typegen app.foar [-o app.d.ts]                         # generate TypeScript .d.ts declarations
+foar test app.foar [more.foar...]                           # run inline `test "..." { ... }` blocks
+foar fmt app.foar [--check]                                 # deterministic formatter (CI-friendly with --check)
+foar build app.foar --pretty                                # program JSON (for createFoarRuntime)
+foar build app.foar --format js [--sourcemap] -o app.js     # compact AOT ES module with direct DOM factories
+foar build app.foar --format webcomponent --tag x-app -o x.js # standards-compliant Custom Element wrapper
+foar build app.foar --format react -o App.jsx               # zero-overhead React wrapper
+foar build app.foar --target canvas -o canvas.js            # self-contained HTML5 Canvas 2D backend
+foar build - < app.foar                                     # one source from stdin
+foar build - --project < project.json                       # {"entry", "files": {path: source}} from stdin
+foar init [dir]                                             # scaffold app.foar, index.html, foar.toml, .gitignore
+foar dev [dir] [--port N]                                   # serve with live reload, source maps & FSM inspector
+foar build                                                  # in a project: dist/ with index.html, app.js, foar-runtime.js
+foar upgrade [version]                                      # reinstall the latest (or a given) release in place
 foar --version
-foar add ui --path ./packages/ui            # add a local path dependency and update foar.lock
-foar add ui --git https://...               # clone into foar_packages/ and lock SHA-256 integrity
-foar add ui --version ^1.0.0 --registry ... # add a versioned registry package
-foar install [--frozen]                     # install dependencies & write/verify SHA-256 foar.lock
-foar pkg [--verify]                         # inspect foar.toml dependencies or verify foar.lock integrity
-foar lsp                                    # run the native Rust Language Server (JSON-RPC 2.0 stdio)
-foar i18n locales/ app.foar host/*.js       # check translation catalogs
+foar add ui --path ./packages/ui                            # add a local path dependency and update foar.lock
+foar add ui --git https://...                               # clone into foar_packages/ and lock SHA-256 integrity
+foar add ui --version ^1.0.0 --registry ...                 # add a versioned registry package
+foar install [--frozen]                                     # install dependencies & write/verify SHA-256 foar.lock
+foar pkg [--verify]                                         # inspect foar.toml dependencies or verify foar.lock integrity
+foar lsp                                                    # run the native Rust Language Server (JSON-RPC 2.0 stdio)
+foar i18n locales/ app.foar host/*.js                       # check translation catalogs
 ```
 
 ### Packages (`foar.toml` & `foar.lock`)
@@ -94,9 +100,9 @@ Run `foar install` to compute deterministic SHA-256 integrity hashes in `foar.lo
 
 ### Editor & Vite integration
 
-- **Native Rust LSP (`foar lsp`)**: speaks JSON-RPC 2.0 over stdio with multi-file compiler diagnostics, context-aware completions (including `Enum.` variants), hover docs, and go-to-definition.
-- **VS Code extension (`editors/vscode/`)**: includes a full TextMate grammar (`syntaxes/foar.tmLanguage.json`), bracket/comment rules, and a zero-dependency client launching `foar lsp`.
-- **Vite plugin (`integrations/vite-plugin-foar.js`)**: compiles `.foar` imports directly in Vite with transitive file watching and state-preserving `import.meta.hot` HMR.
+- **Native Rust LSP (`foar lsp`)**: speaks JSON-RPC 2.0 over stdio with multi-diagnostics (compiler errors + FSM/WCAG warnings), cross-file workspace indexing, completions (`Enum.`, `Context.`, keywords, built-ins), hover docs, go-to-definition, document symbols, cross-file references & rename, document formatting, quick-fix code actions, and signature help.
+- **Multi-editor suite (`editors/`)**: VS Code extension (`editors/vscode/`), Zed extension (`editors/zed/`), Tree-sitter grammar (`editors/tree-sitter-foar/`), Vim syntax (`editors/vim/`), and `editors/install-all.sh`.
+- **Vite plugin (`integrations/vite-plugin-foar.js`)**: compiles `.foar` imports directly in Vite with Source Map v3, transitive file watching (including scoped `import { ... } from "..."`), and automatic `mount`/`hydrate` HMR preserving both view instances and context stores.
 
 Then import modules from them anywhere in your project:
 
@@ -124,7 +130,7 @@ run in CI.
 
 ## The runtime
 
-`web/foar-runtime.js` is one ES module with no dependencies (≈23 KB gzipped as served: the site and `foar build` use the minified `web/foar-runtime.min.js`, built by `pnpm build:runtime`):
+`web/foar-runtime.js` is one ES module with no dependencies (≈34 KB gzipped as served: the site and `foar build` use the minified `web/foar-runtime.min.js`, built by `pnpm build:runtime`):
 `createFoarRuntime`, `hydrate`, `hydrateIslands`, `renderToString`,
 `renderToStringAsync`, `renderToStream`, and `createI18n`. See
 the [reference](./language.md#host-functions-and-the-runtime).

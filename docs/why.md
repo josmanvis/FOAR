@@ -106,10 +106,13 @@ values that changed.
   dynamic values are touched at runtime.
 - Inputs are never re-created, so focus, selection, scroll and CSS
   transitions survive every update.
-- The runtime is one dependency-free module of ≈23 KB gzipped (including the
-  router, shared contexts, pure `fn`, Slots, Portals, Catch boundaries,
-  Form/Select/Slider/Progress, state-scoped `on_key` hotkeys, streaming & async
-  zero-DOM SSR, full & partial-islands hydration, i18n, and accessibility helpers).
+- The runtime is one dependency-free module of ≈34 KB gzipped (including
+  wrapperless DOM, `VirtualList`, full HTML5/Table/SVG primitives, parallel
+  regions, structured `spawn` concurrency, reactive subscriptions, router,
+  shared contexts, pure `fn`, Slots, reactive Portals, Catch boundaries,
+  Form/Select/Slider/Progress, state-scoped `on_key` hotkeys & `a11y`, streaming
+  & async zero-DOM SSR, full & partial-islands hydration, i18n, and accessibility
+  helpers).
 
 ## One language for the whole interface
 

@@ -1,0 +1,34 @@
+{
+  "$schema": "https://tree-sitter.github.io/tree-sitter/assets/schemas/config.schema.json",
+  "grammars": [
+    {
+      "name": "foar",
+      "camelcase": "Foar",
+      "title": "FOAR",
+      "scope": "source.foar",
+      "file-types": [
+        "foar"
+      ],
+      "highlights": "queries/highlights.scm",
+      "injection-regex": "^foar$",
+      "class-name": "TreeSitterFoar"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "license": "MIT",
+    "description": "FOAR state-machine UI language grammar for tree-sitter",
+    "links": {
+      "repository": "https://github.com/josmanvis/FOAR"
+    }
+  },
+  "bindings": {
+    "c": false,
+    "go": false,
+    "node": false,
+    "python": false,
+    "rust": false,
+    "swift": false,
+    "zig": false
+  }
+}
