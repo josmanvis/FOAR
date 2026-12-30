@@ -4,6 +4,12 @@ All notable changes to FOAR are documented in this file.
 
 ## Unreleased
 
+## [1.0.1] — 2026-12-30
+
+### Backward Compatibility & Bug Fixes
+- **Automatic CSS-aware wrapper preservation for v0.5 apps**: when a project's `css { ... }` stylesheet explicitly targets `.f4-view-host`, `.f4-list`, `.f4-if`, `.f4-match`, `.f4-slot`, `.f4-catch`, or `.f4-router` (e.g., `.nav > .f4-list`, `.sheet > .f4-match > .f4-view-host`), FOAR now automatically preserves those DOM wrappers on both client and SSR so existing v0.5 apps upgrade to 1.0 with zero CSS migration required. Control-flow nodes inside HTML-constrained parents (`Select`, `Table`, `Thead`, `Tbody`, `Tfoot`, `Tr`, `Ul`, `Ol`, `Svg`, `G`) always stay wrapperless, and modern apps without legacy wrapper selectors get 100% wrapperless DOM by default.
+- **Compact AOT AST normalization**: default `style.dynamic` (and stripped empty arrays on contexts, views, states, and effects) inside `normalizeCompactAst`, preventing `Cannot read properties of undefined (reading 'length')` when mounting AOT `--format js` bundles containing elements with static-only styles.
+
 ## [1.0.0] — 2026-12-30
 
 FOAR 1.0 unifies the compiler, runtime, multi-target codegen, compile-time state-machine verification, full HTML5/SVG DOM surface, and multi-editor tooling into a single production release.

@@ -27,6 +27,31 @@ pub struct Program {
     /// Built-in unit/FSM tests: `test "name" { ... }`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<TestDecl>,
+    /// Legacy v0.5 DOM wrappers automatically preserved when `css {}` targets `.f4-list`, `.f4-if`, `.f4-match`, etc.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wrappers: Option<LegacyWrappers>,
+}
+
+#[derive(Serialize, Debug, Clone, Default)]
+pub struct LegacyWrappers {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub list: bool,
+    #[serde(rename = "if", default, skip_serializing_if = "std::ops::Not::not")]
+    pub if_block: bool,
+    #[serde(rename = "match", default, skip_serializing_if = "std::ops::Not::not")]
+    pub match_block: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub slot: bool,
+    #[serde(rename = "catch", default, skip_serializing_if = "std::ops::Not::not")]
+    pub catch_block: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub router: bool,
+}
+
+impl LegacyWrappers {
+    pub fn is_empty(&self) -> bool {
+        !self.list && !self.if_block && !self.match_block && !self.slot && !self.catch_block && !self.router
+    }
 }
 
 #[derive(Serialize, Debug, Clone)]

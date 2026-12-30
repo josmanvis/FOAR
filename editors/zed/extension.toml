@@ -1,6 +1,6 @@
 id = "foar"
 name = "FOAR"
-version = "1.0.0"
+version = "1.0.1"
 schema_version = 1
 authors = ["Jose Viscasillas"]
 description = "Syntax highlighting, bracket matching, indentation, and code outline for FOAR (.foar) state-machine UI files."

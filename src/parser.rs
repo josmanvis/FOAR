@@ -399,9 +399,9 @@ impl<'s> Parser<'s> {
             return Err(e);
         }
         let full_css = self.hoisted.css();
+        let legacy_view_hosts = css_uses_class(&full_css, "f4-view-host");
         for v in &mut views {
-            let view_cls = format!(".f4-view-{}", v.name);
-            if full_css.contains(&view_cls) {
+            if legacy_view_hosts || css_uses_class(&full_css, &format!("f4-view-{}", v.name)) {
                 v.wrapperless = false;
                 continue;
             }
@@ -419,7 +419,16 @@ impl<'s> Parser<'s> {
                 }
             }
         }
-        let program = Program { kind: "Program", data_decls, enums, externs, functions, contexts, views, css: full_css, tests };
+        let lw = LegacyWrappers {
+            list: css_uses_class(&full_css, "f4-list"),
+            if_block: css_uses_class(&full_css, "f4-if"),
+            match_block: css_uses_class(&full_css, "f4-match"),
+            slot: css_uses_class(&full_css, "f4-slot"),
+            catch_block: css_uses_class(&full_css, "f4-catch"),
+            router: css_uses_class(&full_css, "f4-router"),
+        };
+        let wrappers = if lw.is_empty() { None } else { Some(lw) };
+        let program = Program { kind: "Program", data_decls, enums, externs, functions, contexts, views, css: full_css, tests, wrappers };
         let mut warnings = self.warnings;
         let (_graphs, fsm_diags) = crate::fsm::verify_program(self.src, &program);
         for d in fsm_diags {
@@ -2385,6 +2394,24 @@ fn expand_element(el: &mut UiElement, uses: &std::collections::HashMap<String, V
             }
         }
     }
+}
+
+fn css_uses_class(css: &str, class_name: &str) -> bool {
+    let needle = format!(".{}", class_name);
+    let bytes = css.as_bytes();
+    let mut start = 0;
+    while let Some(pos) = css[start..].find(&needle) {
+        let abs = start + pos;
+        let after = abs + needle.len();
+        let next_is_ident = bytes
+            .get(after)
+            .is_some_and(|&b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        if !next_is_ident {
+            return true;
+        }
+        start = after;
+    }
+    false
 }
 
 #[cfg(test)]

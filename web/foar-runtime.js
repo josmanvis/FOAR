@@ -166,6 +166,8 @@ const EMPTY = Object.freeze({});
 const EMPTY_LOCALS = Object.freeze(Object.create(null));
 const UNSET = Symbol('unset');
 const SVG_NS = 'http://www.w3.org/2000/svg';
+const RESTRICTED_HTML_PARENTS = new Set(['SELECT', 'OPTGROUP', 'TABLE', 'THEAD', 'TBODY', 'TFOOT', 'TR', 'UL', 'OL', 'SVG', 'G', 'DEFS']);
+const SSR_RESTRICTED_TAGS = new Set(['Select', 'Table', 'Thead', 'Tbody', 'Tfoot', 'Tr', 'Ul', 'Ol', 'Svg', 'G', 'Defs']);
 
 // Built-in transpiler runtime helpers for Rust idioms (.contains, .is_empty, let mut clone)
 function __f4Contains(col, item) {
@@ -928,6 +930,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
 
   const rid = ++runtimeCounter;
   const staticProgram = ast.__foarCompiled || EMPTY;
+  const legacyWrappers = ast.wrappers || EMPTY;
+  let inRestrictedParent = false;
   const doc = container.ownerDocument;
   const win = doc.defaultView || (typeof window !== 'undefined' ? window : null);
   const viewMap = new Map(ast.views.map((v) => [v.name, v]));
@@ -2599,16 +2603,22 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         live,
       });
     const mountChildrenInto = (parentEl, claimed) => {
+      const prevRestricted = inRestrictedParent;
+      inRestrictedParent = RESTRICTED_HTML_PARENTS.has((parentEl.tagName || '').toUpperCase());
       enterHydrate(parentEl, claimed);
       const rawChildren = node.children;
       const cLen = rawChildren.length;
       const out = new Array(cLen);
-      for (let i = 0; i < cLen; i++) {
-        const ch = mountNode(rawChildren[i], inst, localNames, locals, `${path}/${idxStr(i)}`);
-        out[i] = ch;
-        appendBlock(parentEl, ch);
+      try {
+        for (let i = 0; i < cLen; i++) {
+          const ch = mountNode(rawChildren[i], inst, localNames, locals, `${path}/${idxStr(i)}`);
+          out[i] = ch;
+          appendBlock(parentEl, ch);
+        }
+      } finally {
+        leaveHydrate();
+        inRestrictedParent = prevRestricted;
       }
-      leaveHydrate();
       return out;
     };
     const bindTextOrChildren = (parentEl, claimed, textExpr, fallbackText = null) => {
@@ -3475,9 +3485,24 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     return v == null || v === '' ? 'default' : String(v);
   }
 
-  // Wrapperless Slot() / Slot(name: "header") { fallback }: zero wrapper <div>s!
+  // Slot() / Slot(name: "header") { fallback }: wrapperless by default (or legacy .f4-slot if styled in css {})
   function mountSlot(node, inst, localNames, locals, path) {
-    const range = createRange('slot');
+    const wrapped = Boolean(legacyWrappers.slot && !inRestrictedParent);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-slot';
+        el.style.display = 'contents';
+      }
+      enterHydrate(el, claimed);
+    } else {
+      range = createRange('slot');
+    }
     const nameExpr = node.namedArgs.name !== undefined ? node.namedArgs.name : node.args[0];
     const wanted = nameExpr !== undefined
       ? String(safeEval(compile(nameExpr, inst.meta.varNames, localNames), inst.vars, locals, nameExpr) ?? 'default')
@@ -3491,6 +3516,15 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       blocks = projected.map((ch, i) => mountNode(ch, ctx.inst, ctx.localNames, ctx.locals, `${ctx.path}/slot-${wanted}/${i}`));
     } else if (node.children && node.children.length > 0) {
       blocks = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/fallback/${i}`));
+    }
+    if (wrapped) {
+      for (const b of blocks) appendBlock(el, b);
+      leaveHydrate();
+      return {
+        el,
+        update() { for (const b of blocks) b.update(); },
+        dispose() { for (const b of blocks) b.dispose(); blocks = []; },
+      };
     }
     if (!hydrating) {
       for (const b of blocks) insertBlockBefore(range._frag, b, range.end);
@@ -3565,9 +3599,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Wrapperless Catch { ... } Fallback { err => ... }: zero wrapper <div>s!
+  // Catch { ... } Fallback { err => ... }: wrapperless by default (or legacy .f4-catch if styled in css {})
   function mountCatch(node, inst, localNames, locals, path) {
-    const range = createRange('catch');
+    const wrapped = Boolean(legacyWrappers.catch && !inRestrictedParent);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-catch';
+        el.style.display = 'contents';
+      }
+    } else {
+      range = createRange('catch');
+    }
     let failed = false;
     let blocks = [];
     let fallbackLocals = null;
@@ -3578,6 +3626,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
         b.dispose();
         removeBlock(b);
       }
+      if (wrapped) el.textContent = '';
       blocks = [];
     }
 
@@ -3593,64 +3642,60 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       hydrating = false;
       blocks = node.elseChildren.map((ch, i) => mountNode(ch, inst, fbNames, fallbackLocals, `${path}/fallback/${i}`));
       hydrating = wasHy;
-      const parent = range.end.parentNode || range._frag;
-      for (const b of blocks) insertBlockBefore(parent, b, range.end);
+      if (wrapped) {
+        for (const b of blocks) appendBlock(el, b);
+      } else {
+        const parent = range.end.parentNode || range._frag;
+        for (const b of blocks) insertBlockBefore(parent, b, range.end);
+      }
     }
 
+    const wrapResult = (onUpdate) => wrapped
+      ? { el, update: onUpdate, dispose() { for (const b of blocks) b.dispose(); blocks = []; } }
+      : {
+          isRange: true,
+          start: range.start,
+          end: range.end,
+          _frag: range._frag,
+          el: range.start,
+          get blocks() { return blocks; },
+          update: onUpdate,
+          dispose() { for (const b of blocks) b.dispose(); blocks = []; },
+        };
+
     catchDepth++;
+    if (wrapped) enterHydrate(el, claimed);
     try {
       blocks = node.children.map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/try/${i}`));
-      if (!hydrating) {
+      if (wrapped) {
+        for (const b of blocks) appendBlock(el, b);
+        leaveHydrate();
+      } else if (!hydrating) {
         for (const b of blocks) insertBlockBefore(range._frag, b, range.end);
       }
     } catch (err) {
+      if (wrapped) leaveHydrate();
       catchDepth--;
       showFallback(err);
-      return {
-        isRange: true,
-        start: range.start,
-        end: range.end,
-        _frag: range._frag,
-        el: range.start,
-        get blocks() { return blocks; },
-        update(changes) {
-          for (const b of blocks) b.update(changes);
-        },
-        dispose() {
-          for (const b of blocks) b.dispose();
-          blocks = [];
-        },
-      };
+      return wrapResult((changes) => { for (const b of blocks) b.update(changes); });
     }
     catchDepth--;
 
-    return {
-      isRange: true,
-      start: range.start,
-      end: range.end,
-      _frag: range._frag,
-      el: range.start,
-      get blocks() { return blocks; },
-      update(changes) {
-        if (failed) {
-          for (const b of blocks) b.update(changes);
-          return;
-        }
-        catchDepth++;
-        try {
-          for (const b of blocks) b.update(changes);
-        } catch (err) {
-          catchDepth--;
-          showFallback(err);
-          return;
-        }
+    return wrapResult((changes) => {
+      if (failed) {
+        for (const b of blocks) b.update(changes);
+        return;
+      }
+      catchDepth++;
+      try {
+        for (const b of blocks) b.update(changes);
+      } catch (err) {
         catchDepth--;
-      },
-      dispose() {
-        for (const b of blocks) b.dispose();
-        blocks = [];
-      },
-    };
+        showFallback(err);
+        return;
+      }
+      catchDepth--;
+    });
   }
 
   function itemKey(item, index) {
@@ -3663,9 +3708,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     return `n:${index}`;
   }
 
-  // Wrapperless If(cond) { … } Else { … }: zero wrapper <div>s!
+  // If(cond) { … } Else { … }: wrapperless by default (or legacy .f4-if if styled in css {})
   function mountIf(node, inst, localNames, locals, path) {
-    const range = createRange('if');
+    const wrapped = Boolean(legacyWrappers.if && !inRestrictedParent);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-if';
+        el.style.display = 'contents';
+      }
+    } else {
+      range = createRange('if');
+    }
     const expr = node.args[0] !== undefined ? node.args[0] : 'false';
     const fn = compile(expr, inst.meta.varNames, localNames);
     const branches = [node.children, node.elseChildren || null];
@@ -3682,18 +3741,30 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           b.dispose();
           removeBlock(b);
         }
+        if (wrapped) el.textContent = '';
         blocks = null;
       }
       shown = want;
       if (want >= 0) {
+        if (wrapped && first && claimed) enterHydrate(el, true);
         blocks = branches[want].map((ch, i) => mountNode(ch, inst, localNames, locals, `${path}/${want ? 'else' : 'if'}${i}`));
-        if (!(first && hydrating)) {
+        if (wrapped) {
+          for (const b of blocks) appendBlock(el, b);
+          if (first && claimed) leaveHydrate();
+        } else if (!(first && hydrating)) {
           const parent = range.end.parentNode || range._frag;
           for (const b of blocks) insertBlockBefore(parent, b, range.end);
         }
       }
     }
     update(true, null);
+    if (wrapped) {
+      return {
+        el,
+        update: (changes) => update(false, changes),
+        dispose() { if (blocks) for (const b of blocks) b.dispose(); blocks = null; },
+      };
+    }
     return {
       isRange: true,
       start: range.start,
@@ -3709,9 +3780,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Wrapperless Match(value) { pattern => … }: zero wrapper <div>s!
+  // Match(value) { pattern => … }: wrapperless by default (or legacy .f4-match if styled in css {})
   function mountMatch(node, inst, localNames, locals, path) {
-    const range = createRange('match');
+    const wrapped = Boolean(legacyWrappers.match && !inRestrictedParent);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-match';
+        el.style.display = 'contents';
+      }
+    } else {
+      range = createRange('match');
+    }
     const expr = node.args[0];
     const fn = compile(expr, inst.meta.varNames, localNames);
     const arms = node.arms.map((a, i) => {
@@ -3755,6 +3840,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           b.dispose();
           removeBlock(b);
         }
+        if (wrapped) el.textContent = '';
         blocks = null;
       }
       current = pick;
@@ -3763,13 +3849,24 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       armLocals = Object.create(locals || null);
       armLocals.__m = value;
       if (a.arm.binding) armLocals[a.arm.binding] = a.arm.bindingExpr === '__m.value' ? value?.value : value;
+      if (wrapped && first && claimed) enterHydrate(el, true);
       blocks = a.arm.children.map((ch, i) => mountNode(ch, inst, a.names, armLocals, `${a.path}/${i}`));
-      if (!(first && hydrating)) {
+      if (wrapped) {
+        for (const b of blocks) appendBlock(el, b);
+        if (first && claimed) leaveHydrate();
+      } else if (!(first && hydrating)) {
         const parent = range.end.parentNode || range._frag;
         for (const b of blocks) insertBlockBefore(parent, b, range.end);
       }
     }
     update(true, null);
+    if (wrapped) {
+      return {
+        el,
+        update: (changes) => update(false, changes),
+        dispose() { if (blocks) for (const b of blocks) b.dispose(); blocks = null; },
+      };
+    }
     return {
       isRange: true,
       start: range.start,
@@ -3785,9 +3882,23 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
     };
   }
 
-  // Wrapperless Router { Route("/orders/:id") { params => ... } Route("*") { ... } }
+  // Router { Route("/orders/:id") { params => ... } Route("*") { ... } }
   function mountRouter(node, inst, localNames, locals, path) {
-    const range = createRange('router');
+    const wrapped = Boolean(legacyWrappers.router && !inRestrictedParent);
+    let el = null;
+    let claimed = false;
+    let range = null;
+    if (wrapped) {
+      const c = claim('div');
+      el = c.el;
+      claimed = c.claimed;
+      if (!claimed) {
+        el.className = 'f4-router';
+        el.style.display = 'contents';
+      }
+    } else {
+      range = createRange('router');
+    }
     const routes = node.children
       .filter((ch) => ch.tag === 'Route')
       .map((r, i) => {
@@ -3833,6 +3944,7 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
           b.dispose();
           removeBlock(b);
         }
+        if (wrapped) el.textContent = '';
         blocks = null;
       }
       current = pick;
@@ -3840,13 +3952,24 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
       const r = routes[pick];
       routeLocals = Object.create(locals || null);
       if (r.binding) routeLocals[r.binding] = matchedParams;
+      if (wrapped && first && claimed) enterHydrate(el, true);
       blocks = r.node.children.map((ch, i) => mountNode(ch, inst, r.names, routeLocals, `${r.path}/${i}`));
-      if (!(first && hydrating)) {
+      if (wrapped) {
+        for (const b of blocks) appendBlock(el, b);
+        if (first && claimed) leaveHydrate();
+      } else if (!(first && hydrating)) {
         const parent = range.end.parentNode || range._frag;
         for (const b of blocks) insertBlockBefore(parent, b, range.end);
       }
     }
     update(true, null);
+    if (wrapped) {
+      return {
+        el,
+        update: (changes) => update(false, changes),
+        dispose() { if (blocks) for (const b of blocks) b.dispose(); blocks = null; },
+      };
+    }
     return {
       isRange: true,
       start: range.start,
@@ -3863,6 +3986,8 @@ export function createFoarRuntime(ast, container, callbacks = {}) {
   }
 
   function listNeedsWrapper(node) {
+    if (inRestrictedParent) return false;
+    if (legacyWrappers.list) return true;
     if (node.style && (node.style.cls || (node.style.dynamic && node.style.dynamic.length))) return true;
     if (node.events && Object.keys(node.events).length) return true;
     const na = node.namedArgs || EMPTY;
@@ -4790,7 +4915,10 @@ export function renderToString(ast, options = {}) {
     return v == null || v === '' ? 'default' : String(v);
   }
 
-  function ssrListNeedsWrapper(node) {
+  const ssrWrappers = ast.wrappers || EMPTY;
+  function ssrListNeedsWrapper(node, inRestricted) {
+    if (inRestricted) return false;
+    if (ssrWrappers.list) return true;
     if (node.style && (node.style.cls || (node.style.dynamic && node.style.dynamic.length))) return true;
     if (node.events && Object.keys(node.events).length) return true;
     const na = node.namedArgs || EMPTY;
@@ -4801,7 +4929,7 @@ export function renderToString(ast, options = {}) {
     return false;
   }
 
-  function renderNode(node, instKey, viewName, vn, vars, ln, locals, path, slotCtx, forceRootView = false) {
+  function renderNode(node, instKey, viewName, vn, vars, ln, locals, path, slotCtx, forceRootView = false, inRestricted = false) {
     if (viewMap.has(node.tag)) {
       const childDecl = viewMap.get(node.tag);
       const paramSet = new Set(childDecl.params.map((p) => p.name));
@@ -4835,13 +4963,13 @@ export function renderToString(ast, options = {}) {
       const projected = slotCtx
         ? slotCtx.nodes.filter((ch) => ssrChildSlotName(ch, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals) === wanted)
         : [];
+      let inner = '';
       if (projected.length > 0) {
-        return projected.map((c, i) => renderNode(c, slotCtx.instKey, slotCtx.viewName, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals, `${slotCtx.path}/slot-${wanted}/${i}`, slotCtx.slotCtx)).join('');
+        inner = projected.map((c, i) => renderNode(c, slotCtx.instKey, slotCtx.viewName, slotCtx.vn, slotCtx.vars, slotCtx.ln, slotCtx.locals, `${slotCtx.path}/slot-${wanted}/${i}`, slotCtx.slotCtx, false, inRestricted)).join('');
+      } else if (node.children && node.children.length > 0) {
+        inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/fallback/${i}`, slotCtx, false, inRestricted)).join('');
       }
-      if (node.children && node.children.length > 0) {
-        return node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/fallback/${i}`, slotCtx)).join('');
-      }
-      return '';
+      return ssrWrappers.slot && !inRestricted ? `<div class="f4-slot" style="display:contents">${inner}</div>` : inner;
     }
     if (node.tag === 'Island') {
       const clientExpr = node.namedArgs.client !== undefined ? node.namedArgs.client : node.args[0];
@@ -4877,7 +5005,7 @@ export function renderToString(ast, options = {}) {
       ssrCatchDepth++;
       let inner = '';
       try {
-        inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/try/${i}`, slotCtx)).join('');
+        inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/try/${i}`, slotCtx, false, inRestricted)).join('');
       } catch (err) {
         ssrCatchDepth--;
         const errObj = { message: err?.message || String(err), view: viewName };
@@ -4885,20 +5013,22 @@ export function renderToString(ast, options = {}) {
           const fbLn = node.fallbackBinding ? dedupe([...ln, node.fallbackBinding]) : ln;
           const fbScope = Object.create(locals || null);
           if (node.fallbackBinding) fbScope[node.fallbackBinding] = errObj;
-          inner = node.elseChildren.map((c, i) => renderNode(c, instKey, viewName, vn, vars, fbLn, fbScope, `${path}/fallback/${i}`, slotCtx)).join('');
+          inner = node.elseChildren.map((c, i) => renderNode(c, instKey, viewName, vn, vars, fbLn, fbScope, `${path}/fallback/${i}`, slotCtx, false, inRestricted)).join('');
         }
-        return inner;
+        return ssrWrappers.catch && !inRestricted ? `<div class="f4-catch" style="display:contents">${inner}</div>` : inner;
       }
       ssrCatchDepth--;
-      return inner;
+      return ssrWrappers.catch && !inRestricted ? `<div class="f4-catch" style="display:contents">${inner}</div>` : inner;
     }
     if (node.tag === 'If') {
       const cond = node.args[0] !== undefined ? Boolean(evalSafe(node.args[0], vn, vars, ln, locals)) : false;
       const list = cond ? node.children : node.elseChildren || null;
-      return list ? list.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${cond ? 'if' : 'else'}${i}`, slotCtx)).join('') : '';
+      const inner = list ? list.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${cond ? 'if' : 'else'}${i}`, slotCtx, false, inRestricted)).join('') : '';
+      return ssrWrappers.if && !inRestricted ? `<div class="f4-if" style="display:contents">${inner}</div>` : inner;
     }
     if (node.tag === 'Match') {
       const value = evalSafe(node.args[0], vn, vars, ln, locals);
+      let inner = '';
       for (let i = 0; i < (node.arms || []).length; i++) {
         const a = node.arms[i];
         const names = a.binding ? [...ln, '__m', a.binding] : [...ln, '__m'];
@@ -4906,13 +5036,15 @@ export function renderToString(ast, options = {}) {
         scope.__m = value;
         if (a.binding) scope[a.binding] = a.bindingExpr === '__m.value' ? value?.value : value;
         if (evalSafe(a.test, vn, vars, names, scope)) {
-          return a.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/arm${i}/${ci}`, slotCtx)).join('');
+          inner = a.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/arm${i}/${ci}`, slotCtx, false, inRestricted)).join('');
+          break;
         }
       }
-      return '';
+      return ssrWrappers.match && !inRestricted ? `<div class="f4-match" style="display:contents">${inner}</div>` : inner;
     }
     if (node.tag === 'Router') {
       const routes = node.children.filter((c) => c.tag === 'Route');
+      let inner = '';
       for (let i = 0; i < routes.length; i++) {
         const r = routes[i];
         const patExpr = r.namedArgs.path !== undefined ? r.namedArgs.path : r.args[0];
@@ -4923,16 +5055,17 @@ export function renderToString(ast, options = {}) {
           const names = r.listBinding ? dedupe([...ln, r.listBinding]) : ln;
           const scope = Object.create(locals || null);
           if (r.listBinding) scope[r.listBinding] = m;
-          return r.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/route${i}/${ci}`, slotCtx)).join('');
+          inner = r.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, names, scope, `${path}/route${i}/${ci}`, slotCtx, false, inRestricted)).join('');
+          break;
         }
       }
-      return '';
+      return ssrWrappers.router && !inRestricted ? `<div class="f4-router" style="display:contents">${inner}</div>` : inner;
     }
     if (node.tag === 'List' || node.tag === 'VirtualList') {
       let items = evalSafe(node.listExpr, vn, vars, ln, locals);
       if (!Array.isArray(items)) items = items == null ? [] : Array.from(items);
       const isVirtual = node.tag === 'VirtualList';
-      const wrapped = isVirtual || ssrListNeedsWrapper(node);
+      const wrapped = isVirtual || ssrListNeedsWrapper(node, inRestricted);
       const cls = [isVirtual ? 'f4-virtual-list' : 'f4-list', node.style?.cls].filter(Boolean).join(' ');
       const attrs = [['class', cls]];
       if (wrapped) {
@@ -4968,7 +5101,7 @@ export function renderToString(ast, options = {}) {
           seen.add(k);
           const rl = Object.create(locals);
           if (binding) rl[binding] = item;
-          return node.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, childLn, rl, `${path}/${k}/${ci}`, slotCtx)).join('');
+          return node.children.map((c, ci) => renderNode(c, instKey, viewName, vn, vars, childLn, rl, `${path}/${k}/${ci}`, slotCtx, false, wrapped ? false : inRestricted)).join('');
         }).join('');
       }
       return wrapped ? `<div${attrsStr(attrs)}>${innerHtml}</div>` : innerHtml;
@@ -5135,7 +5268,7 @@ export function renderToString(ast, options = {}) {
         for (const [name, attr] of [['view_box', 'viewBox'], ['width', 'width'], ['height', 'height'], ['preserve_aspect_ratio', 'preserveAspectRatio'], ['fill', 'fill'], ['stroke', 'stroke'], ['stroke_width', 'stroke-width']]) {
           if (na[name] !== undefined) extra.push([attr, evalSafe(na[name], vn, vars, ln, locals)]);
         }
-        const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+        const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx, false, true)).join('');
         return `<svg${commonAttrs('f4-svg', extra)}>${inner}</svg>`;
       }
       case 'Dialog': {
@@ -5159,7 +5292,7 @@ export function renderToString(ast, options = {}) {
             const ol = olExpr !== undefined ? String(evalSafe(olExpr, vn, vars, ln, locals) ?? '') : '';
             return `<option class="f4-option" value="${escapeHtml(ov)}"${selVal === ov ? ' selected' : ''}>${escapeHtml(ol)}</option>`;
           }
-          return renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx);
+          return renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx, false, true);
         }).join('');
         return `<select${commonAttrs('f4-select')}>${inner}</select>`;
       }
@@ -5216,7 +5349,8 @@ export function renderToString(ast, options = {}) {
         if (SEMANTIC_BOX_TAGS[node.tag]) {
           const [htmlTag, baseCls] = SEMANTIC_BOX_TAGS[node.tag];
           const extra = node.tag === 'Details' && na.open !== undefined && Boolean(evalSafe(na.open, vn, vars, ln, locals)) ? [['open', '']] : [];
-          const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+          const restrictedKids = SSR_RESTRICTED_TAGS.has(node.tag);
+          const inner = node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx, false, restrictedKids)).join('');
           return `<${htmlTag}${commonAttrs(baseCls, extra)}>${inner}</${htmlTag}>`;
         }
         if (SVG_CHILD_TAGS[node.tag]) {
@@ -5228,7 +5362,7 @@ export function renderToString(ast, options = {}) {
           }
           const inner = node.tag === 'SvgText'
             ? escapeHtml(node.args[0] ? evalSafe(node.args[0], vn, vars, ln, locals) ?? '' : '')
-            : node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx)).join('');
+            : node.children.map((c, i) => renderNode(c, instKey, viewName, vn, vars, ln, locals, `${path}/${i}`, slotCtx, false, true)).join('');
           return `<${svgTag}${commonAttrs('', extra)}>${inner}</${svgTag}>`;
         }
         return `<div>${escapeHtml(`[Unknown element: ${node.tag}]`)}</div>`;

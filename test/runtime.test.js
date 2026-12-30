@@ -2492,3 +2492,69 @@ test('parallel regions, on_interval/subscribe auto-cleanup, state a11y, #ref, re
     rt.destroy();
   }
 });
+
+test('legacy v0.5 CSS selectors (.f4-list/.f4-if/.f4-match/.f4-view-host) auto-preserve wrappers except inside Select/Table', async () => {
+  const src = `
+    css {
+      .nav > .f4-list { display: flex; gap: 4px; }
+      .box > .f4-if > * { color: red; }
+      .panel > .f4-match > .f4-view-host { padding: 4px; }
+    }
+    view App {
+      store show: bool = true;
+      store tab: String = "a";
+      store items: Vec<String> = ["x", "y"];
+      state Idle {
+        render {
+          Row(class: "nav") {
+            List(items) { it => Pill(label: it) }
+          }
+          Column(class: "box") {
+            If(show) { Text("Shown") }
+          }
+          Column(class: "panel") {
+            Match(tab) {
+              "a" => Pill(label: "TabA")
+              _ => Pill(label: "Other")
+            }
+          }
+          Select(value: tab, label: "pick") {
+            List(items) { it => Option(value: it, it) }
+          }
+          Button("Toggle") -> on_click(Toggle)
+        }
+        effect Toggle() { show = !show; tab = tab == "a" ? "b" : "a"; }
+      }
+    }
+    view Pill(label: String) {
+      state Idle { render { Text(label) } }
+    }
+  `;
+  const ast = parseFoar(src);
+  assert.equal(ast.wrappers.list, true);
+  assert.equal(ast.wrappers.if, true);
+  assert.equal(ast.wrappers.match, true);
+
+  // SSR + zero-recreation hydration
+  const ssr = renderToString(ast);
+  assert.ok(ssr.html.includes('class="f4-list"'));
+  assert.ok(ssr.html.includes('class="f4-if"'));
+  assert.ok(ssr.html.includes('class="f4-match"'));
+  assert.ok(ssr.html.includes('f4-view-host f4-view-Pill'));
+  assert.ok(!/<select[^>]*>[\s\S]*f4-list/.test(ssr.html), 'Select > List stays wrapperless even in legacy CSS mode');
+
+  const { window, container } = makeDom();
+  const rt = createFoarRuntime(ast, container);
+  assert.ok(container.querySelector('.nav > .f4-list > .f4-view-host'));
+  assert.ok(container.querySelector('.box > .f4-if .f4-text'));
+  assert.ok(container.querySelector('.panel > .f4-match > .f4-view-host'));
+  const sel = container.querySelector('select');
+  assert.equal(sel.querySelector('.f4-list'), null, 'Select > List stays wrapperless in DOM');
+  assert.equal(sel.querySelectorAll('option').length, 2);
+
+  fire(window, container.querySelector('button'), 'click');
+  await tick();
+  assert.equal(container.querySelector('.box > .f4-if .f4-text'), null);
+  assert.equal(container.querySelector('.panel > .f4-match > .f4-view-host .f4-text').textContent, 'Other');
+  rt.destroy();
+});
