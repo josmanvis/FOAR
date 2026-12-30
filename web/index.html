@@ -3,16 +3,16 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>FOAR: interfaces as state machines</title>
-  <meta name="description" content="FOAR is a statically typed UI language where every component is an explicit state machine. A Rust compiler (native and 228 KB WebAssembly) checks every state and case, and a 34 KB runtime updates the page in place.">
-  <meta property="og:title" content="FOAR: interfaces as state machines">
-  <meta property="og:description" content="A UI language with explicit states, exhaustive match, and a Rust compiler that also runs in your browser.">
-  <link rel="icon" href="favicon.ico?v=4" sizes="32x32">
-  <link rel="icon" href="favicon.svg?v=4" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=4">
+  <title>FOAR — Interfaces are state machines</title>
+  <meta name="description" content="FOAR is a statically typed UI language where every component is an explicit state machine. One Rust compiler (native + 228 KB WebAssembly) verifies every state, transition, and WCAG rule, targeting a 34 KB wrapperless runtime.">
+  <meta property="og:title" content="FOAR — Interfaces are state machines">
+  <meta property="og:description" content="Explicit state machines, exhaustive match, wrapperless DOM, and a Rust compiler that also runs in your browser.">
+  <link rel="icon" href="favicon.ico?v=5" sizes="32x32">
+  <link rel="icon" href="favicon.svg?v=5" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="apple-touch-icon.png?v=5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Overpass:ital,wght@0,300..900;1,300..900&family=Overpass+Mono:wght@400..700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <script>
     try {
       const t = localStorage.getItem('foar-theme');
@@ -27,8 +27,9 @@
 <header class="site-nav">
   <div class="site-nav-inner">
     <a class="logo" href="./" aria-label="FOAR home">
-      <img src="favicon.svg?v=4" alt="" width="28" height="28">
+      <img src="favicon.svg?v=5" alt="" width="30" height="30">
       <span class="logo-wordmark">FOAR</span>
+      <span class="version-pill">v1.0.1</span>
     </a>
     <nav aria-label="Site">
       <a href="docs/">Docs</a>
@@ -41,86 +42,121 @@
 </header>
 
 <main id="main">
+  <!-- HERO: Statement typography + Live Signal-Box Interlocking Panel -->
   <section class="hero">
     <div class="wrap">
+      <div class="hero-eyebrow" data-reveal>
+        <span class="signal-dot" aria-hidden="true"></span>
+        <span>FOAR 1.0 · RUST COMPILER · EXPLICIT STATE MACHINES</span>
+      </div>
+
       <div class="hero-top">
-        <h1>Interfaces are state machines. Write them that way.</h1>
-        <div>
-          <p class="lede">FOAR is a UI language with a Rust compiler. You declare each component's states, what each state shows, and which events it handles. The compiler rejects transitions that don't exist and cases you forgot, and the runtime updates the page in place.</p>
+        <h1 data-reveal>Interfaces are state machines.<br>Write them that way.</h1>
+        <div class="hero-copy" data-reveal data-delay="1">
+          <p class="lede">FOAR is a statically typed UI language built in Rust. You declare each component's states, what each state renders, and which events it accepts. The compiler rejects impossible transitions, unhandled cases, and accessibility bugs before a single pixel paints.</p>
           <div class="cta-row">
-            <a class="btn btn-primary" href="playground/">Open the playground</a>
-            <a class="btn btn-secondary" href="#install">Install foar</a>
-            <a class="btn btn-secondary" href="docs/">Read the guide</a>
+            <a class="btn btn-primary" href="playground/">
+              <span>Open Playground</span>
+              <span class="btn-arrow" aria-hidden="true">→</span>
+            </a>
+            <a class="btn btn-secondary" href="#install">Install CLI</a>
+            <a class="btn btn-ghost" href="docs/">Read the Guide</a>
           </div>
         </div>
       </div>
 
-      <div class="panel" id="hero-panel">
-        <div class="track" aria-hidden="true">
-          <!-- wide screens -->
-          <svg class="track-wide" viewBox="0 0 940 200" focusable="false">
-            <path class="rail" data-route="Saving>Viewing" d="M830 42 V22 Q830 12 820 12 H120 Q110 12 110 22 V42"/>
-            <text class="rail-label" data-route="Saving>Viewing" x="470" y="36" text-anchor="middle">on_exit</text>
-            <path class="rail" data-route="Viewing>Editing" d="M200 70 H380"/>
-            <text class="rail-label" data-route="Viewing>Editing" x="290" y="60" text-anchor="middle">Edit</text>
-            <path class="rail" data-route="Editing>Saving" d="M560 70 H740"/>
-            <text class="rail-label" data-route="Editing>Saving" x="650" y="60" text-anchor="middle">Save</text>
-            <path class="rail" data-route="Editing>Viewing" d="M470 100 V140 Q470 152 458 152 H122 Q110 152 110 140 V100"/>
-            <text class="rail-label" data-route="Editing>Viewing" x="290" y="176" text-anchor="middle">Cancel</text>
-            <rect class="station" data-station="Viewing" x="20" y="42" width="180" height="58" rx="6"/>
-            <circle class="lamp" data-station="Viewing" cx="48" cy="71" r="10"/>
-            <text class="station-name" x="70" y="78">Viewing</text>
-            <rect class="station" data-station="Editing" x="380" y="42" width="180" height="58" rx="6"/>
-            <circle class="lamp" data-station="Editing" cx="408" cy="71" r="10"/>
-            <text class="station-name" x="430" y="78">Editing</text>
-            <rect class="station" data-station="Saving" x="740" y="42" width="180" height="58" rx="6"/>
-            <circle class="lamp" data-station="Saving" cx="768" cy="71" r="10"/>
-            <text class="station-name" x="790" y="78">Saving</text>
-          </svg>
-          <!-- narrow screens -->
-          <svg class="track-tall" viewBox="0 0 360 400" focusable="false">
-            <path class="rail" data-route="Saving>Viewing" d="M70 330 H30 V50 H70"/>
-            <text class="rail-label" data-route="Saving>Viewing" x="0" y="0" transform="translate(22 196) rotate(-90)" text-anchor="middle">on_exit</text>
-            <path class="rail" data-route="Viewing>Editing" d="M170 80 V160"/>
-            <text class="rail-label" data-route="Viewing>Editing" x="182" y="125">Edit</text>
-            <path class="rail" data-route="Editing>Saving" d="M170 220 V300"/>
-            <text class="rail-label" data-route="Editing>Saving" x="182" y="265">Save</text>
-            <path class="rail" data-route="Editing>Viewing" d="M270 190 H310 V50 H270"/>
-            <text class="rail-label" data-route="Editing>Viewing" x="0" y="0" transform="translate(330 120) rotate(90)" text-anchor="middle">Cancel</text>
-            <rect class="station" data-station="Viewing" x="70" y="20" width="200" height="60" rx="6"/>
-            <circle class="lamp" data-station="Viewing" cx="98" cy="50" r="10"/>
-            <text class="station-name" x="120" y="57">Viewing</text>
-            <rect class="station" data-station="Editing" x="70" y="160" width="200" height="60" rx="6"/>
-            <circle class="lamp" data-station="Editing" cx="98" cy="190" r="10"/>
-            <text class="station-name" x="120" y="197">Editing</text>
-            <rect class="station" data-station="Saving" x="70" y="300" width="200" height="60" rx="6"/>
-            <circle class="lamp" data-station="Saving" cx="98" cy="330" r="10"/>
-            <text class="station-name" x="120" y="337">Saving</text>
-          </svg>
-        </div>
-
-        <div class="live">
-          <div class="live-mount" id="hero-mount">
-            <noscript>This panel runs a FOAR component and needs JavaScript.</noscript>
+      <div class="panel" id="hero-panel" data-reveal data-delay="2">
+        <div class="panel-bar">
+          <div class="panel-bar-left">
+            <span class="panel-led" aria-hidden="true"></span>
+            <span class="panel-title">SIGNAL BOX // NOTE.FOAR — LIVE COMPONENT</span>
           </div>
-          <p class="live-foot" aria-live="polite" id="hero-status">The note is in state <strong>Viewing</strong>.</p>
+          <span class="panel-meta">WASM COMPILED · 34 KB RUNTIME</span>
         </div>
 
-        <pre class="source" id="hero-source" aria-label="The component's source, Note.foar"></pre>
+        <div class="panel-body">
+          <div class="track" aria-hidden="true">
+            <!-- wide screens -->
+            <svg class="track-wide" viewBox="0 0 940 196" focusable="false">
+              <path class="rail" data-route="Saving>Viewing" d="M830 42 V20 Q830 10 820 10 H120 Q110 10 110 20 V42"/>
+              <text class="rail-label" data-route="Saving>Viewing" x="470" y="34" text-anchor="middle">on_exit</text>
+              <path class="rail" data-route="Viewing>Editing" d="M200 71 H380"/>
+              <text class="rail-label" data-route="Viewing>Editing" x="290" y="59" text-anchor="middle">Edit</text>
+              <path class="rail" data-route="Editing>Saving" d="M560 71 H740"/>
+              <text class="rail-label" data-route="Editing>Saving" x="650" y="59" text-anchor="middle">Save</text>
+              <path class="rail" data-route="Editing>Viewing" d="M470 100 V142 Q470 154 458 154 H122 Q110 154 110 142 V100"/>
+              <text class="rail-label" data-route="Editing>Viewing" x="290" y="178" text-anchor="middle">Cancel</text>
+              <rect class="station" data-station="Viewing" x="20" y="42" width="180" height="58" rx="10"/>
+              <circle class="lamp-halo" data-station="Viewing" cx="48" cy="71" r="14"/>
+              <circle class="lamp" data-station="Viewing" cx="48" cy="71" r="7.5"/>
+              <text class="station-name" x="72" y="77">Viewing</text>
+              <rect class="station" data-station="Editing" x="380" y="42" width="180" height="58" rx="10"/>
+              <circle class="lamp-halo" data-station="Editing" cx="408" cy="71" r="14"/>
+              <circle class="lamp" data-station="Editing" cx="408" cy="71" r="7.5"/>
+              <text class="station-name" x="432" y="77">Editing</text>
+              <rect class="station" data-station="Saving" x="740" y="42" width="180" height="58" rx="10"/>
+              <circle class="lamp-halo" data-station="Saving" cx="768" cy="71" r="14"/>
+              <circle class="lamp" data-station="Saving" cx="768" cy="71" r="7.5"/>
+              <text class="station-name" x="792" y="77">Saving</text>
+            </svg>
+            <!-- narrow screens -->
+            <svg class="track-tall" viewBox="0 0 360 400" focusable="false">
+              <path class="rail" data-route="Saving>Viewing" d="M70 330 H30 V50 H70"/>
+              <text class="rail-label" data-route="Saving>Viewing" x="0" y="0" transform="translate(20 196) rotate(-90)" text-anchor="middle">on_exit</text>
+              <path class="rail" data-route="Viewing>Editing" d="M170 80 V160"/>
+              <text class="rail-label" data-route="Viewing>Editing" x="184" y="125">Edit</text>
+              <path class="rail" data-route="Editing>Saving" d="M170 220 V300"/>
+              <text class="rail-label" data-route="Editing>Saving" x="184" y="265">Save</text>
+              <path class="rail" data-route="Editing>Viewing" d="M270 190 H310 V50 H270"/>
+              <text class="rail-label" data-route="Editing>Viewing" x="0" y="0" transform="translate(330 120) rotate(90)" text-anchor="middle">Cancel</text>
+              <rect class="station" data-station="Viewing" x="70" y="20" width="200" height="60" rx="10"/>
+              <circle class="lamp-halo" data-station="Viewing" cx="98" cy="50" r="14"/>
+              <circle class="lamp" data-station="Viewing" cx="98" cy="50" r="7.5"/>
+              <text class="station-name" x="122" y="56">Viewing</text>
+              <rect class="station" data-station="Editing" x="70" y="160" width="200" height="60" rx="10"/>
+              <circle class="lamp-halo" data-station="Editing" cx="98" cy="190" r="14"/>
+              <circle class="lamp" data-station="Editing" cx="98" cy="190" r="7.5"/>
+              <text class="station-name" x="122" y="196">Editing</text>
+              <rect class="station" data-station="Saving" x="70" y="300" width="200" height="60" rx="10"/>
+              <circle class="lamp-halo" data-station="Saving" cx="98" cy="330" r="14"/>
+              <circle class="lamp" data-station="Saving" cx="98" cy="330" r="7.5"/>
+              <text class="station-name" x="122" y="336">Saving</text>
+            </svg>
+          </div>
+
+          <div class="live">
+            <div class="live-header">
+              <span class="live-badge">LIVE MOUNT</span>
+              <span class="live-hint">Click Edit to trigger a transition</span>
+            </div>
+            <div class="live-mount" id="hero-mount">
+              <noscript>This panel runs a FOAR component and needs JavaScript.</noscript>
+            </div>
+            <p class="live-foot" aria-live="polite" id="hero-status">The note is in state <strong>Viewing</strong>.</p>
+          </div>
+
+          <pre class="source" id="hero-source" aria-label="The component's source, Note.foar"></pre>
+        </div>
       </div>
-      <p class="panel-caption">This panel is <a href="https://github.com/josmanvis/FOAR/blob/main/web/hero/note.foar" rel="noopener">Note.foar</a>, compiled by the FOAR compiler and running on the 34 KB FOAR runtime. Edit the note: the lit route is the transition that just ran, and the lamp is the one state the component is in.</p>
+
+      <p class="panel-caption">Mounted live from <a href="https://github.com/josmanvis/FOAR/blob/main/web/hero/note.foar" rel="noopener">web/hero/note.foar</a>, compiled at build time by the FOAR WebAssembly compiler. The lit rail is the transition that just ran; the amber lamp is the one state the component is in.</p>
     </div>
   </section>
 
+  <!-- 01: IMPOSSIBLE STATES -->
   <section class="section">
     <div class="wrap">
-      <div class="section-intro">
+      <div class="section-head" data-reveal>
+        <span class="section-index">01 / IMPOSSIBLE STATES</span>
         <h2>Flags let you build states nobody designed.</h2>
-        <p>Three booleans make eight combinations. A note that is editing and saving at once is one of them, and every handler has to guard against it. In FOAR the combinations don't exist: each state owns what it shows and the events it accepts.</p>
+        <p class="section-sub">Three booleans create eight combinations. A note that is editing and saving at once is one of them, and every handler has to guard against it. In FOAR, impossible combinations cannot be written: each state owns its UI and the exact events it accepts.</p>
       </div>
       <div class="two-up">
-        <figure>
-          <p class="code-title">Note.jsx</p>
+        <figure class="code-card" data-reveal>
+          <div class="code-card-head">
+            <span class="code-title">Note.jsx</span>
+            <span class="code-tag code-tag-muted">Implicit boolean flags</span>
+          </div>
 <pre class="code"><code><span class="js-kw">const</span> [editing, setEditing] = <span class="js-fn">useState</span>(<span class="js-kw">false</span>);
 <span class="js-kw">const</span> [saving, setSaving] = <span class="js-fn">useState</span>(<span class="js-kw">false</span>);
 <span class="js-kw">const</span> [error, setError] = <span class="js-fn">useState</span>(<span class="js-kw">null</span>);
@@ -136,10 +172,13 @@
 <span class="js-kw">return</span> saving ? &lt;<span class="js-fn">Spinner</span> /&gt;
   : editing ? &lt;<span class="js-fn">Editor</span> … /&gt;
   : &lt;<span class="js-fn">Viewer</span> … /&gt;;</code></pre>
-          <figcaption>The real state is rebuilt from flags on every render, and the save handler checks for a case that should never happen.</figcaption>
+          <figcaption>The real state is reconstructed from flags on every render, and every handler has to defensively guard against states that should never exist.</figcaption>
         </figure>
-        <figure>
-          <p class="code-title">Note.foar</p>
+        <figure class="code-card code-card-accent" data-reveal data-delay="1">
+          <div class="code-card-head">
+            <span class="code-title">Note.foar</span>
+            <span class="code-tag code-tag-accent">Explicit states</span>
+          </div>
 <pre class="code"><code class="foar">state Viewing {
     render { Viewer(text: text) -> on_edit(Edit) }
     effect Edit() { transition Editing; }
@@ -156,22 +195,27 @@ state Saving {
     render { Spinner("Saving…") }
     on_exit { transition Viewing; }
 }</code></pre>
-          <figcaption>Saving twice can't happen: the <code>Saving</code> state has no <code>Save</code> handler to call.</figcaption>
+          <figcaption>Double-saving is structurally impossible: the <code>Saving</code> state has no <code>Save</code> effect to invoke.</figcaption>
         </figure>
       </div>
     </div>
   </section>
 
-  <section class="section">
+  <!-- 02: EXHAUSTIVE MATCH -->
+  <section class="section section-tinted">
     <div class="wrap argument">
-      <div>
-        <h2>A match that has to handle every case.</h2>
-        <p>A <code>switch</code> falls through when you forget <code>break</code>, and says nothing when you add a case it doesn't handle. A FOAR <code>match</code> runs exactly one arm and must cover every variant of an enum, both <code>true</code> and <code>false</code>, or end with <code>_</code>. Arms that can never run are errors too.</p>
-        <p>Patterns can be literals, alternatives like <code>a | b</code>, ranges like <code>1..=9</code>, and bindings with <code>if</code> guards. A match works as a value, as a statement, or as <code>Match(…)</code> in a render block, where the page only changes when the matching arm does.</p>
+      <div class="argument-copy" data-reveal>
+        <span class="section-index">02 / EXHAUSTIVE MATCH</span>
+        <h2>A match that refuses to miss a case.</h2>
+        <p>A <code>switch</code> falls through when you forget <code>break</code> and stays silent when you add a variant. A FOAR <code>match</code> runs exactly one arm and must cover every enum variant, both <code>true</code> and <code>false</code>, or end with <code>_</code>. Unreachable arms are compile errors too.</p>
+        <p>Patterns support literals, <code>a | b</code> alternatives, <code>1..=9</code> ranges, payload destructuring, and <code>if</code> guards — as values, statements, or reactive <code>Match(…)</code> blocks in <code>render</code>.</p>
       </div>
-      <div>
-        <figure>
-          <p class="code-title">checkout.foar</p>
+      <div class="argument-demo" data-reveal data-delay="1">
+        <figure class="code-card">
+          <div class="code-card-head">
+            <span class="code-title">checkout.foar</span>
+            <button class="pill-btn" id="match-fix-toggle" type="button" aria-pressed="false">Add the Invoice arm</button>
+          </div>
 <pre class="code"><code id="match-code" class="foar">enum Payment { Card, Transfer, Invoice }
 
 let fee = match method {
@@ -182,179 +226,271 @@ let fee = match method {
         <pre class="diagnostic" id="match-terminal" aria-live="polite"><span class="dim">$ foar check checkout.foar</span>
 <span class="err">checkout.foar:3:11: This match doesn't handle Payment.Invoice
 (add an arm for it or `_ => …`)</span></pre>
-        <button class="text-btn" id="match-fix-toggle" type="button" aria-pressed="false">Add the Invoice arm</button>
       </div>
     </div>
   </section>
 
+  <!-- 03: BENTO CAPABILITY GRID -->
   <section class="section">
     <div class="wrap">
-      <div class="section-intro">
-        <h2>What comes with the language</h2>
-        <p>States, branching, styling, routing and server rendering are part of FOAR itself, checked by the same compiler.</p>
+      <div class="section-head" data-reveal>
+        <span class="section-index">03 / THE LANGUAGE</span>
+        <h2>One compiler. One cohesive surface.</h2>
+        <p class="section-sub">States, async concurrency, motion, accessibility, routing, SSR, and multi-target builds live in the language — verified together by the same Rust compiler.</p>
       </div>
-      <dl class="features">
-        <div>
-          <dt>Components with explicit states</dt>
-          <dd>Effects belong to states and a transition is one statement. Async work is a state that waits for its call and leaves through <code>on_exit</code>, or <code>on_error</code> when the call fails.</dd>
-        </div>
-        <div>
-          <dt>Static types, all the way to the host</dt>
-          <dd>Stores, <code>data</code> records, view props, assignments and transitions are type-checked, and so are calls into JavaScript declared with <code>extern fn</code>. Enums can carry data, and <code>data</code> can be generic.</dd>
-        </div>
-        <div>
-          <dt>Updates without a virtual DOM</dt>
-          <dd>Each element compiles to real DOM nodes plus the expressions that feed them. An update writes only values that changed, keyed lists keep their rows, and inputs keep focus.</dd>
-        </div>
-        <div>
-          <dt>Server rendering and hydration</dt>
-          <dd><code>renderToString</code> and <code>renderToStream</code> run on Node or edge workers without a DOM. <code>hydrate</code> adopts the server's HTML in place and creates no elements.</dd>
-        </div>
-        <div>
-          <dt>Accessible by default</dt>
-          <dd>A missing <code>alt</code>, an unlabeled field, an icon button with no name or a misspelled ARIA attribute is a compile error. A modal <code>Dialog</code>, <code>announce()</code>, a focus ring and reduced motion are built in, and every DOM event React has is there, checked by name.</dd>
-        </div>
-        <div>
-          <dt>Routing, slots, portals and error boundaries</dt>
-          <dd><code>Router</code>, <code>Route</code> and <code>Link</code>; named <code>Slot</code>s; <code>Portal</code> for overlays; <code>Catch</code> and <code>Fallback</code> around anything that can fail.</dd>
-        </div>
-        <div>
-          <dt>Styling and translations in the language</dt>
-          <dd>Scoped CSS with themes and dark mode, styles that apply only in a given state, and <code>t(key, params)</code> with plurals plus a checker for missing keys.</dd>
-        </div>
-        <div>
-          <dt>One Rust compiler, everywhere</dt>
-          <dd>The same code builds the CLI, the formatter, a language server for editors (with a VS Code extension), and the WebAssembly compiler the playground runs in your browser.</dd>
-        </div>
-        <div>
-          <dt>Packages</dt>
-          <dd><code>foar.toml</code> declares dependencies and <code>foar.lock</code> pins them by SHA-256, verified on install.</dd>
-        </div>
-      </dl>
+
+      <div class="bento">
+        <article class="bento-card bento-wide bento-highlight" data-reveal>
+          <span class="bento-kicker">STATE MACHINES &amp; VERIFICATION</span>
+          <h3>Typed state payloads, <code>spawn</code> &amp; parallel regions</h3>
+          <p>Pass typed data through <code>transition Ready(user)</code>, auto-cancel stale async work with <code>spawn</code>, and compose orthogonal sub-machines with <code>region</code>. Run <code>foar graph</code> to catch unreachable or trap states at compile time and export Mermaid diagrams.</p>
+        </article>
+
+        <article class="bento-card bento-wide" data-reveal data-delay="1">
+          <span class="bento-kicker">ZERO VIRTUAL DOM</span>
+          <h3>Wrapperless retained DOM &amp; <code>VirtualList</code></h3>
+          <p><code>If</code>, <code>Match</code>, <code>Slot</code>, <code>Catch</code>, <code>Router</code>, and plain <code>List</code> render directly into their parent via comment anchors — zero extra wrapper <code>&lt;div&gt;</code>s across client and SSR, with automatic v0.5 CSS compatibility.</p>
+        </article>
+
+        <article class="bento-card" data-reveal>
+          <span class="bento-kicker">WCAG 2.2 AA</span>
+          <h3>Accessible by default</h3>
+          <p>Missing <code>alt</code>, unlabeled controls, nameless icon buttons, heading skips, and contrast bugs are checked at compile time. State-level <code>a11y { … }</code> manages focus and announcements.</p>
+        </article>
+
+        <article class="bento-card" data-reveal data-delay="1">
+          <span class="bento-kicker">STATIC TYPES</span>
+          <h3>Checked all the way to the host</h3>
+          <p>Stores, generic <code>data&lt;T&gt;</code>, tagged enums, view props, and JavaScript <code>extern async fn</code> host bindings are all verified before you run.</p>
+        </article>
+
+        <article class="bento-card" data-reveal data-delay="2">
+          <span class="bento-kicker">MOTION &amp; STYLING</span>
+          <h3>State-edge WAAPI &amp; <code>.morph(id)</code></h3>
+          <p>Scoped CSS with themes, dark mode, <code>@state</code> selectors, state-edge <code>animate A -&gt; B</code>, and shared-element FLIP morphing with automatic reduced-motion support.</p>
+        </article>
+
+        <article class="bento-card bento-wide" data-reveal>
+          <span class="bento-kicker">FULL-STACK WEB</span>
+          <h3>Routing, streaming SSR &amp; partial islands</h3>
+          <p>Built-in <code>Router</code>, <code>Slot</code>, reactive <code>Portal</code>, <code>Catch</code>/<code>Fallback</code>, zero-DOM <code>renderToString</code> and <code>renderToStream</code>, zero-recreation <code>hydrate</code>, and <code>Island</code> hydration.</p>
+        </article>
+
+        <article class="bento-card" data-reveal data-delay="1">
+          <span class="bento-kicker">MULTI-TARGET &amp; EDITORS</span>
+          <h3>Ship anywhere, edit anywhere</h3>
+          <p>Emit ES modules, Web Components, React wrappers, Canvas 2D, or <code>.d.ts</code> types. Includes <code>foar test</code>, Rust LSP, Vite HMR, and VS Code, Zed, Vim &amp; Tree-sitter support.</p>
+        </article>
+      </div>
     </div>
   </section>
 
-  <section class="section">
+  <!-- 04: FULL-BLEED TELEMETRY BAND -->
+  <section class="telemetry-band">
     <div class="wrap">
-      <div class="section-intro">
-        <h2>Measured, not promised</h2>
-        <p>Every number here comes from this repository: <code>pnpm bench</code>, <code>node scripts/measure.mjs</code>, the test suite, and the 26-file Notes example.</p>
+      <div class="section-head section-head-dark" data-reveal>
+        <span class="section-index">04 / MEASURED, NOT PROMISED</span>
+        <h2>Benchmarked from this repository.</h2>
+        <p class="section-sub">Every figure is generated directly by <code>pnpm bench</code>, <code>node scripts/measure.mjs</code>, and the 26-file Notes reference app.</p>
       </div>
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>Figure</th><th>What it measures</th></tr></thead>
-          <tbody>
-            <tr><td class="measure-figure">34 KB</td><td>The runtime, gzipped: one ES module with no dependencies, including wrapperless DOM, VirtualList, SVG, router, server rendering, hydration and i18n.</td></tr>
-            <tr><td class="measure-figure">228 KB</td><td>The whole compiler, type checker and FSM verifier as WebAssembly, gzipped. It's what the playground downloads.</td></tr>
-            <tr><td class="measure-figure">1.5 MB</td><td>The <code>foar</code> command: compiler, type checker, FSM verifier, LSP, test runner, runtime and dev server in one binary, with nothing else to install.</td></tr>
-            <tr><td class="measure-figure">20 ms</td><td>Compiling, type-checking and verifying the Notes app (26 files, about 2,100 lines) in WebAssembly.</td></tr>
-            <tr><td class="measure-figure">0</td><td>DOM elements created while hydrating server HTML, or while typing into a filter that keeps the same 500 rows.</td></tr>
-            <tr><td class="measure-figure">1.7 ms</td><td>Per keystroke or checkbox toggle in a 500-row list, measured in happy-dom.</td></tr>
-          </tbody>
-        </table>
+
+      <div class="telemetry-grid">
+        <div class="kpi-cell" data-reveal>
+          <div class="kpi-value">34 <span class="kpi-unit">KB</span></div>
+          <div class="kpi-label">Gzipped runtime</div>
+          <p class="kpi-desc">One zero-dependency ES module: wrapperless DOM, VirtualList, SVG, router, SSR, hydration, and i18n.</p>
+        </div>
+        <div class="kpi-cell" data-reveal data-delay="1">
+          <div class="kpi-value">228 <span class="kpi-unit">KB</span></div>
+          <div class="kpi-label">WebAssembly compiler</div>
+          <p class="kpi-desc">The complete zero-regex compiler, type checker, and FSM verifier running directly in your browser.</p>
+        </div>
+        <div class="kpi-cell" data-reveal data-delay="2">
+          <div class="kpi-value">1.5 <span class="kpi-unit">MB</span></div>
+          <div class="kpi-label">Single native binary</div>
+          <p class="kpi-desc">Compiler, verifier, LSP server, formatter, test runner, runtime, and dev server — nothing else to install.</p>
+        </div>
+        <div class="kpi-cell" data-reveal>
+          <div class="kpi-value">20 <span class="kpi-unit">ms</span></div>
+          <div class="kpi-label">26-file WASM compile</div>
+          <p class="kpi-desc">Full parse, type-check, FSM verification, and WCAG linting of the 2,100-line Notes app in WebAssembly.</p>
+        </div>
+        <div class="kpi-cell" data-reveal data-delay="1">
+          <div class="kpi-value">0</div>
+          <div class="kpi-label">DOM nodes recreated</div>
+          <p class="kpi-desc">Zero elements created while hydrating server HTML or filtering a 500-row list in place.</p>
+        </div>
+        <div class="kpi-cell" data-reveal data-delay="2">
+          <div class="kpi-value">1.7 <span class="kpi-unit">ms</span></div>
+          <div class="kpi-label">500-row interaction</div>
+          <p class="kpi-desc">Per keystroke or checkbox toggle in happy-dom (a JS DOM without layout/paint — read relative to work done).</p>
+        </div>
       </div>
-      <p class="note">happy-dom is a JavaScript DOM without layout or paint, much slower than a browser, so read its timings relative to each other. Elements created is the stable measure of work.</p>
     </div>
   </section>
 
+  <!-- 05: COMPARISON MATRIX -->
   <section class="section">
     <div class="wrap">
-      <div class="section-intro">
-        <h2>Compared with what you use today</h2>
-        <p>FOAR borrows exhaustive matching from Elm, compiled updates from Svelte and statecharts from XState, and makes them the syntax.</p>
+      <div class="section-head" data-reveal>
+        <span class="section-index">05 / LANDSCAPE</span>
+        <h2>Compared with what you use today.</h2>
+        <p class="section-sub">FOAR borrows exhaustive matching from Elm, compiled updates from Svelte, and statecharts from XState — and unifies them into one syntax.</p>
       </div>
-      <div class="table-wrap">
-        <table>
+      <div class="table-wrap" data-reveal>
+        <table class="compare-table">
           <thead>
-            <tr><th></th><th>React</th><th>Svelte</th><th>Elm</th><th class="col-foar">FOAR</th></tr>
+            <tr><th>Capability</th><th>React</th><th>Svelte</th><th>Elm</th><th class="col-foar">FOAR 1.0</th></tr>
           </thead>
           <tbody>
-            <tr><td>Component state</td><td>Flags in hooks</td><td>Variables</td><td>One model and messages</td><td class="col-foar">Explicit states per component</td></tr>
-            <tr><td>Exhaustive branching</td><td>Opt-in through TypeScript</td><td>No</td><td>Yes</td><td class="col-foar">Yes: enums with data, booleans, guards</td></tr>
-            <tr><td>Derived values</td><td><code>useMemo</code> and a dependency list</td><td><code>$derived</code></td><td>Functions of the model</td><td class="col-foar"><code>let</code>, no dependency list</td></tr>
-            <tr><td>Updating the page</td><td>Virtual DOM diff</td><td>Compiled, fine-grained</td><td>Virtual DOM diff</td><td class="col-foar">Compiled bindings on retained DOM</td></tr>
-            <tr><td>Types</td><td>TypeScript, separately</td><td>TypeScript, separately</td><td>Built in</td><td class="col-foar">Built in, including host calls</td></tr>
-            <tr><td>Routing and server rendering</td><td>Next.js or Remix</td><td>SvelteKit</td><td>Elm Land</td><td class="col-foar">Built in</td></tr>
-            <tr><td>Styling</td><td>External or CSS-in-JS</td><td>Scoped <code>&lt;style&gt;</code></td><td>External or elm-css</td><td class="col-foar">In the language, aware of states</td></tr>
+            <tr><td>Component state</td><td>Flags in hooks</td><td>Variables</td><td>Single model &amp; messages</td><td class="col-foar">Explicit states &amp; parallel regions</td></tr>
+            <tr><td>Exhaustive branching</td><td>Opt-in via TypeScript</td><td>No</td><td>Yes</td><td class="col-foar">Yes — ADTs, booleans, guards, ranges</td></tr>
+            <tr><td>Derived values</td><td><code>useMemo</code> + deps</td><td><code>$derived</code></td><td>Model functions</td><td class="col-foar"><code>let</code>, zero dependency lists</td></tr>
+            <tr><td>DOM updates</td><td>Virtual DOM diff</td><td>Compiled fine-grained</td><td>Virtual DOM diff</td><td class="col-foar">Wrapperless compiled retained DOM</td></tr>
+            <tr><td>Type checking</td><td>Separate TypeScript</td><td>Separate TypeScript</td><td>Built in</td><td class="col-foar">Built in, including <code>extern fn</code></td></tr>
+            <tr><td>Routing &amp; SSR</td><td>Next.js / Remix</td><td>SvelteKit</td><td>Elm Land</td><td class="col-foar">Built in (streaming + islands)</td></tr>
+            <tr><td>Styling &amp; motion</td><td>External / CSS-in-JS</td><td>Scoped <code>&lt;style&gt;</code></td><td>External / elm-css</td><td class="col-foar">State-aware CSS, WAAPI &amp; <code>.morph()</code></td></tr>
           </tbody>
         </table>
       </div>
-      <p class="note">FOAR is young and has a small community. The trade-offs are written up in <a href="docs/why.html">Why FOAR</a>.</p>
+      <p class="note">FOAR is young and has a focused community. Trade-offs are documented candidly in <a href="docs/why.html">Why FOAR</a>.</p>
     </div>
   </section>
 
-  <section class="section">
+  <!-- 06: SHOWCASE -->
+  <section class="section section-tinted">
     <div class="wrap showcase">
-      <img class="shot" src="assets/notes.png" alt="Notes on FOAR: a Notes app with a folder sidebar, a list of notes, and a note with a photo and a checklist open in the editor" width="1280" height="800" loading="lazy">
-      <div>
-        <h2>A Notes app in 26 files</h2>
-        <p>Folders, tags, pinned and locked notes, a rich-text editor with checklists and tables, drag and drop, context menus, keyboard navigation, three languages and dark mode.</p>
-        <p>Every popup, sheet and inline editor is a state. A folder row moves between <code>Idle</code>, <code>Menu</code>, <code>Renaming</code> and <code>ConfirmDelete</code>; the formatting bar between <code>Idle</code>, <code>Styles</code>, <code>Colors</code>, <code>Table</code> and <code>Linking</code>.</p>
-        <div class="cta-row"><a class="btn btn-secondary" href="playground/?example=notes-on-foar">Open Notes in the playground</a></div>
+      <div class="shot-frame" data-reveal>
+        <img class="shot" src="assets/notes.png" alt="Notes on FOAR: a Notes app with a folder sidebar, a list of notes, and a note with a photo and a checklist open in the editor" width="1280" height="800" loading="lazy">
+      </div>
+      <div class="showcase-copy" data-reveal data-delay="1">
+        <span class="section-index">06 / REAL-WORLD REFERENCE</span>
+        <h2>A full Notes app in 26 files.</h2>
+        <p>Folders, tags, pinned and locked notes, a rich-text editor with checklists and tables, drag and drop, context menus, keyboard navigation, three locales, and dark mode.</p>
+        <p>Every popup, sheet, and inline editor is an explicit state. A folder row transitions between <code>Idle</code>, <code>Menu</code>, <code>Renaming</code>, and <code>ConfirmDelete</code>; the formatting bar between <code>Idle</code>, <code>Styles</code>, <code>Colors</code>, <code>Table</code>, and <code>Linking</code>.</p>
+        <div class="cta-row">
+          <a class="btn btn-primary" href="playground/?example=notes-on-foar">
+            <span>Inspect Notes in Playground</span>
+            <span class="btn-arrow" aria-hidden="true">→</span>
+          </a>
+        </div>
       </div>
     </div>
   </section>
 
+  <!-- 07: EXAMPLES -->
   <section class="section" id="examples">
     <div class="wrap">
-      <div class="section-intro">
-        <h2>Examples you can edit</h2>
-        <p>Each one opens in the playground, where the app and its state graphs update as you type.</p>
+      <div class="section-head" data-reveal>
+        <span class="section-index">07 / INTERACTIVE EXAMPLES</span>
+        <h2>Edit live in the browser.</h2>
+        <p class="section-sub">Every example opens directly in the WebAssembly playground, with live state graphs and instant diagnostics as you type.</p>
       </div>
-      <div class="table-wrap">
-        <table class="examples">
-          <thead><tr><th>Example</th><th>What it shows</th></tr></thead>
-          <tbody>
-            <tr><td><a href="playground/?example=starter">Starter</a></td><td>The smallest project with two files: a root view importing a component.</td></tr>
-            <tr><td><a href="playground/?example=counter">Counter</a></td><td>Three states and an asynchronous transition that resolves through <code>on_exit</code>.</td></tr>
-            <tr><td><a href="playground/?example=todo">Todo</a></td><td>Components with their own states, a keyed list, a filter enum and derived values.</td></tr>
-            <tr><td><a href="playground/?example=orders">Orders</a></td><td>An order-status enum that decides badges, colours and allowed actions through exhaustive matches.</td></tr>
-            <tr><td><a href="playground/?example=router">Fleet console</a></td><td>Routes, named slots, a portal dialog, a generic enum with data, error boundaries and a locked package.</td></tr>
-            <tr><td><a href="playground/?example=notes-on-foar">Notes</a></td><td>The full Notes app: 26 files, three languages, keyboard navigation and accessibility.</td></tr>
-          </tbody>
-        </table>
+      <div class="examples-grid">
+        <a class="example-card" href="playground/?example=starter" data-reveal>
+          <div class="example-card-top">
+            <span class="example-num">01</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Starter</h3>
+          <p>The smallest multi-file project: a root view importing a component.</p>
+        </a>
+        <a class="example-card" href="playground/?example=counter" data-reveal data-delay="1">
+          <div class="example-card-top">
+            <span class="example-num">02</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Counter</h3>
+          <p>Three states and an asynchronous transition resolving through <code>on_exit</code>.</p>
+        </a>
+        <a class="example-card" href="playground/?example=todo" data-reveal data-delay="2">
+          <div class="example-card-top">
+            <span class="example-num">03</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Todo</h3>
+          <p>Stateful rows, a keyed list, a filter enum, and derived values with zero deps.</p>
+        </a>
+        <a class="example-card" href="playground/?example=orders" data-reveal>
+          <div class="example-card-top">
+            <span class="example-num">04</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Orders</h3>
+          <p>An order-status enum driving badges, colors, and allowed actions via exhaustive matches.</p>
+        </a>
+        <a class="example-card" href="playground/?example=router" data-reveal data-delay="1">
+          <div class="example-card-top">
+            <span class="example-num">05</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Fleet Console</h3>
+          <p>Routes, named slots, a portal dialog, generic enums with data, error boundaries, and locked packages.</p>
+        </a>
+        <a class="example-card example-card-featured" href="playground/?example=notes-on-foar" data-reveal data-delay="2">
+          <div class="example-card-top">
+            <span class="example-num">06</span>
+            <span class="example-arrow" aria-hidden="true">↗</span>
+          </div>
+          <h3>Notes</h3>
+          <p>The complete 26-file Notes application: three languages, keyboard navigation, and WCAG compliance.</p>
+        </a>
       </div>
     </div>
   </section>
 
-  <section class="section">
+  <!-- 08: INSTALL -->
+  <section class="section section-install" id="install">
     <div class="wrap">
-      <div class="section-intro">
-        <h2>Install it in one line</h2>
-        <p>One binary: the compiler, the runtime and a dev server. Or skip installing and use the <a href="playground/">playground</a>.</p>
-      </div>
-      <ol class="commands" id="install">
-        <li>
-          <div class="os-switch" role="group" aria-label="Your system">
-            <button type="button" data-os="unix" aria-pressed="true">macOS / Linux</button>
-            <button type="button" data-os="windows" aria-pressed="false">Windows</button>
-          </div>
-          <div class="cmd-box" data-os-panel="unix">
+      <div class="install-layout">
+        <div class="install-intro" data-reveal>
+          <span class="section-index">08 / QUICK START</span>
+          <h2>Install in one line.</h2>
+          <p class="section-sub">One 1.5 MB binary contains the compiler, verifier, LSP, test runner, runtime, and dev server. Or skip installation and launch the <a href="playground/">browser playground</a>.</p>
+        </div>
+
+        <ol class="commands" data-reveal data-delay="1">
+          <li>
+            <div class="cmd-step-head">
+              <span class="step-num">01</span>
+              <div class="os-switch" role="group" aria-label="Your system">
+                <button type="button" data-os="unix" aria-pressed="true">macOS / Linux</button>
+                <button type="button" data-os="windows" aria-pressed="false">Windows</button>
+              </div>
+            </div>
+            <div class="cmd-box" data-os-panel="unix">
 <pre id="cmd-install">curl -fsSL https://josmanvis.github.io/FOAR/install.sh | sh</pre>
-            <button class="copy-btn" type="button" data-copy="cmd-install">Copy</button>
-          </div>
-          <div class="cmd-box" data-os-panel="windows" hidden>
+              <button class="copy-btn" type="button" data-copy="cmd-install">Copy</button>
+            </div>
+            <div class="cmd-box" data-os-panel="windows" hidden>
 <pre id="cmd-install-win">irm https://josmanvis.github.io/FOAR/install.ps1 | iex</pre>
-            <button class="copy-btn" type="button" data-copy="cmd-install-win">Copy</button>
-          </div>
-          <p class="install-note">Checks the download's SHA-256 and puts <code>foar</code> on your PATH. x64 and arm64. <a href="https://github.com/josmanvis/FOAR/releases">All releases</a></p>
-        </li>
-        <li>
-          <p>Start a project and open it. It reloads when you save:</p>
-          <div class="cmd-box">
+              <button class="copy-btn" type="button" data-copy="cmd-install-win">Copy</button>
+            </div>
+            <p class="install-note">Verifies SHA-256 and puts <code>foar</code> on your PATH (x64 &amp; arm64). <a href="https://github.com/josmanvis/FOAR/releases">All releases</a></p>
+          </li>
+          <li>
+            <div class="cmd-step-head">
+              <span class="step-num">02</span>
+              <p>Scaffold a project and start the live dev server with built-in FSM inspector:</p>
+            </div>
+            <div class="cmd-box">
 <pre id="cmd-start">foar init my-app && cd my-app
 foar dev</pre>
-            <button class="copy-btn" type="button" data-copy="cmd-start">Copy</button>
-          </div>
-        </li>
-        <li>
-          <p>Build it for any static host. The <a href="docs/">guide</a> walks through the rest.</p>
-          <div class="cmd-box">
+              <button class="copy-btn" type="button" data-copy="cmd-start">Copy</button>
+            </div>
+          </li>
+          <li>
+            <div class="cmd-step-head">
+              <span class="step-num">03</span>
+              <p>Build for any static host — or read the <a href="docs/">15-minute guide</a>:</p>
+            </div>
+            <div class="cmd-box">
 <pre id="cmd-build">foar build</pre>
-            <button class="copy-btn" type="button" data-copy="cmd-build">Copy</button>
-          </div>
-        </li>
-      </ol>
+              <button class="copy-btn" type="button" data-copy="cmd-build">Copy</button>
+            </div>
+          </li>
+        </ol>
+      </div>
     </div>
   </section>
 </main>
@@ -362,8 +498,11 @@ foar dev</pre>
 <footer class="site-footer">
   <div class="wrap footer-inner">
     <div class="footer-brand">
-      <img src="favicon.svg?v=4" alt="" width="22" height="22">
-      <span>FOAR is open source under the MIT license.</span>
+      <img src="favicon.svg?v=5" alt="" width="24" height="24">
+      <div>
+        <strong>FOAR</strong>
+        <span>Open source under the MIT license.</span>
+      </div>
     </div>
     <nav class="footer-links" aria-label="Footer">
       <a href="docs/">Guide</a>

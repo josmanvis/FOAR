@@ -112,12 +112,12 @@ export function renderDoc(name) {
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>${esc(title)} · FOAR docs</title>
   <meta name="description" content="FOAR documentation: a UI programming language where every component is an explicit state machine.">
-  <link rel="icon" href="../favicon.ico?v=4" sizes="32x32">
-  <link rel="icon" href="../favicon.svg?v=4" type="image/svg+xml">
-  <link rel="apple-touch-icon" href="../apple-touch-icon.png?v=4">
+  <link rel="icon" href="../favicon.ico?v=5" sizes="32x32">
+  <link rel="icon" href="../favicon.svg?v=5" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="../apple-touch-icon.png?v=5">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Overpass:ital,wght@0,300..900;1,300..900&family=Overpass+Mono:wght@400..700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
   <script>
     try {
       const t = localStorage.getItem('foar-theme');
@@ -128,12 +128,14 @@ export function renderDoc(name) {
 </head>
 <body class="docs">
 <a class="skip" href="#main">Skip to content</a>
+<div class="read-progress" id="read-progress" aria-hidden="true"></div>
 
 <header class="site-nav">
   <div class="site-nav-inner">
     <a class="logo" href="../" aria-label="FOAR home">
-      <img src="../favicon.svg?v=4" alt="" width="28" height="28">
+      <img src="../favicon.svg?v=5" alt="" width="30" height="30">
       <span class="logo-wordmark">FOAR</span>
+      <span class="version-pill">v1.0.1</span>
     </a>
     <nav aria-label="Site">
       <a href="./" aria-current="page">Docs</a>
@@ -147,23 +149,33 @@ export function renderDoc(name) {
 
 <div class="docs-layout">
   <aside class="docs-side" aria-label="Documentation">
+    <p class="docs-group-label">Documentation</p>
     <nav class="docs-pages" aria-label="Documentation pages">${nav}</nav>
-    ${onPage ? `<div class="docs-toc-wrap"><p class="docs-group-label">On this page</p><nav class="docs-toc" aria-label="On this page">${onPage}</nav></div>` : ''}
-    <p class="docs-side-cta"><a href="../playground/">Try it in the playground</a></p>
+    <div class="docs-side-card">
+      <p class="docs-side-card-title">Try it live</p>
+      <p class="docs-side-card-text">Compile FOAR in your browser with zero setup.</p>
+      <a class="docs-side-cta" href="../playground/">Open Playground →</a>
+    </div>
   </aside>
 
   <main class="prose" id="main">
+    <div class="docs-kicker">FOAR 1.0 DOCUMENTATION</div>
 ${html}
 ${pager}
-    <p class="edit"><a href="https://github.com/josmanvis/FOAR/blob/main/docs/${page.file}" rel="noopener">Edit this page on GitHub</a></p>
+    <p class="edit"><a href="https://github.com/josmanvis/FOAR/blob/main/docs/${page.file}" rel="noopener">Edit this page on GitHub ↗</a></p>
   </main>
+
+  ${onPage ? `<aside class="docs-toc-rail" aria-label="On this page"><div class="docs-toc-wrap"><p class="docs-group-label">On this page</p><nav class="docs-toc" aria-label="On this page">${onPage}</nav></div></aside>` : ''}
 </div>
 
 <footer class="site-footer">
   <div class="wrap footer-inner">
     <div class="footer-brand">
-      <img src="../favicon.svg?v=4" alt="" width="22" height="22">
-      <span>FOAR is open source under the MIT license.</span>
+      <img src="../favicon.svg?v=5" alt="" width="24" height="24">
+      <div>
+        <strong>FOAR</strong>
+        <span>Open source under the MIT license.</span>
+      </div>
     </div>
     <nav class="footer-links" aria-label="Footer">
       <a href="./">Guide</a>

@@ -15,7 +15,7 @@ links it from a directory already on your PATH (`~/.local/bin`,
 user PATH and the current session).
 
 ```sh
-curl -fsSL https://josmanvis.github.io/FOAR/install.sh | sh -s -- --version 0.3.0
+curl -fsSL https://josmanvis.github.io/FOAR/install.sh | sh -s -- --version 1.0.1
 curl -fsSL https://josmanvis.github.io/FOAR/install.sh | sh -s -- --dir /opt/foar --no-modify-path
 curl -fsSL https://josmanvis.github.io/FOAR/install.sh | sh -s -- --uninstall
 foar upgrade                       # the latest release, in place

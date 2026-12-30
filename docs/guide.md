@@ -71,7 +71,7 @@ view Profile {
 
     state Editing {
         render {
-            Input(value: draft, autofocus: true) -> on_input(Type) -> on_enter(Save)
+            Input(value: draft, label: "Display name", autofocus: true) -> on_input(Type) -> on_enter(Save)
             Button("Save") -> on_click(Save)
             Button("Cancel") -> on_click(Cancel)
         }
@@ -129,7 +129,7 @@ view TodoList {
 view TodoRow(todo: Todo) {
     state Idle {
         render {
-            Checkbox(checked: todo.done) -> on_change(Flip)
+            Checkbox(checked: todo.done, label: todo.text) -> on_change(Flip)
             Text(todo.text)
         }
         effect Flip(on: bool) { emit toggle(todo.id); }
@@ -210,6 +210,61 @@ view Article {
 
 `If(cond) { … } Else If(other) { … } Else { … }` covers the simple two-way
 cases in `render`.
+
+## Typed state payloads, `spawn` & parallel regions
+
+In FOAR 1.0, states can carry typed data directly, async calls can be scoped to a state with `spawn` (auto-cancelling stale responses if the user leaves the state), and independent sub-machines can live side-by-side in `region` blocks:
+
+```foar
+extern async fn fetch_user(id: String) -> Result<User, String>;
+
+view UserCard(id: String) {
+    initial state Loading {
+        render { Spinner("Loading profile…") }
+        on_enter {
+            spawn fetch_user(id) {
+                Ok(user) => transition Ready(user),
+                Err(msg) => transition Failed(msg),
+            }
+        }
+    }
+
+    state Ready(user: User) {
+        render {
+            Heading(2, user.name)
+            Text(user.bio)
+        }
+    }
+
+    state Failed(message: String) {
+        render {
+            Text(message)
+            Button("Retry") -> on_click(Retry)
+        }
+        effect Retry() { transition Loading; }
+    }
+
+    // Orthogonal sub-machine: independent of Loading/Ready/Failed
+    region Notifications {
+        initial state Muted {
+            effect Toggle() { transition Live; }
+        }
+        state Live {
+            effect Toggle() { transition Muted; }
+        }
+    }
+}
+```
+
+- `transition Ready(user);` checks payload arity and types at compile time.
+- `spawn` ties an async request to the current state with an `AbortController` and generation guard — if the state changes or the view unmounts before it resolves, the stale completion is dropped automatically.
+- `foar graph app.foar` statically verifies every view and region for unreachable states, trap states, and orphan effects, and exports a Mermaid `stateDiagram-v2` diagram.
+
+## Motion, accessibility & inline tests
+
+- **State-edge motion (`animate` & `.morph`)**: declare Web Animations API transitions right on a view (`animate Viewing -> Editing { enter: fade-up; duration: 220ms; }`) or tag shared elements with `.morph("hero-card")` for FLIP transitions. `prefers-reduced-motion` is honored automatically.
+- **Accessible by default (WCAG 2.2 AA)**: missing `alt:` on `Image`, unlabeled `Input`/`Checkbox`/`Select`, nameless icon buttons, and invalid ARIA attributes are compile errors. States can also declare an `a11y { role: "dialog"; modal: true; focus: #title; restore_focus: true; escape: Close; }` block.
+- **Inline tests**: write `test "renames profile" { let app = mount(); app.click("Edit"); assert_state(app, "Editing"); }` right next to your views and run them with `foar test`.
 
 ## Styling
 
@@ -363,10 +418,7 @@ view Notes {
 function, and runs that state's `on_exit` when it settles. Loading states are
 states, not flags.
 
-Build with `foar build app.foar --format js -o dist/app.js` (or use the Vite HMR
-plugin in `integrations/vite-plugin-foar.js`), then mount on the client or
-render on the server (sync, async loaders, or streaming `ReadableStream`) and
-hydrate in place:
+Build with `foar build app.foar --format js -o dist/app.js` (or `--format webcomponent`, `--format react`, `--target canvas`, or the Vite HMR plugin in `integrations/vite-plugin-foar.js`), then mount on the client or render on the server (sync, async loaders, or streaming `ReadableStream`) and hydrate in place with wrapperless DOM (comment-anchor ranges, with automatic CSS-aware wrapper preservation for v0.5 stylesheets):
 
 ```js
 // Server (Node / Deno / Bun / Edge): sync, async loaders, or streaming

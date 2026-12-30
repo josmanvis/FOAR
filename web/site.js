@@ -207,7 +207,55 @@ async function highlightSamples() {
   for (const el of samples) el.innerHTML = highlightFoar(el.textContent);
 }
 
+// ---- scroll reveals (trigger once, reduced-motion safe) -------------------------
+function initScrollReveals() {
+  const els = [...document.querySelectorAll('[data-reveal]')];
+  if (!els.length) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || !('IntersectionObserver' in window)) {
+    for (const el of els) el.classList.add('is-visible');
+    return;
+  }
+  document.documentElement.classList.add('js-ready');
+  const observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        entry.target.classList.add('is-visible');
+        observer.unobserve(entry.target);
+      }
+    },
+    { rootMargin: '0px 0px -8% 0px', threshold: 0.05 },
+  );
+  for (const el of els) observer.observe(el);
+}
+
+// ---- docs reading progress bar --------------------------------------------------
+function initReadProgress() {
+  const bar = document.getElementById('read-progress');
+  if (!bar) return;
+  let ticking = false;
+  const update = () => {
+    ticking = false;
+    const max = document.documentElement.scrollHeight - window.innerHeight;
+    const ratio = max > 0 ? Math.min(1, Math.max(0, window.scrollY / max)) : 0;
+    bar.style.transform = `scaleX(${ratio})`;
+  };
+  window.addEventListener(
+    'scroll',
+    () => {
+      if (!ticking) {
+        ticking = true;
+        requestAnimationFrame(update);
+      }
+    },
+    { passive: true },
+  );
+  update();
+}
+
 initThemeToggle();
+initScrollReveals();
+initReadProgress();
 highlightSamples();
 initHero();
 initMatchDemo();
